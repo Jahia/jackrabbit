@@ -293,8 +293,6 @@ abstract class InternalVersionManagerBase implements InternalVersionManager {
         boolean success = false;
         VersioningLock.WriteLock lock = acquireWriteLock();
         try {
-            // checked under the lock that disableVersioning takes, so no write starts after the switch
-            LegacyVersioning.check("a write to the version storage");
             stateMgr.edit();
             success = true;
             return new WriteOperation(lock);

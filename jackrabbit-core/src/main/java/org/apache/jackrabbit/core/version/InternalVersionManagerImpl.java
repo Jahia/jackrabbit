@@ -16,9 +16,6 @@
  */
 package org.apache.jackrabbit.core.version;
 
-import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -39,7 +36,6 @@ import org.apache.jackrabbit.core.SessionImpl;
 import org.apache.jackrabbit.core.cluster.UpdateEventChannel;
 import org.apache.jackrabbit.core.cluster.UpdateEventListener;
 import org.apache.jackrabbit.core.fs.FileSystem;
-import org.apache.jackrabbit.core.fs.FileSystemException;
 import org.apache.jackrabbit.core.id.ItemId;
 import org.apache.jackrabbit.core.id.NodeId;
 import org.apache.jackrabbit.core.id.NodeIdFactory;
@@ -141,12 +137,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     private final ISMLocking ismLocking;
 
     /**
-     * The file of the version file system that also records the switch. It survives the TRUNCATE of
-     * the tables of the version storage.
-     */
-    private static final String MARKER_FILE = "/legacyVersioningDisabled";
-
-    /**
      * True when this version manager turned the switch off, so that only this repository resets it.
      */
     private volatile boolean disabledHere;
@@ -188,11 +178,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
 
             this.systemId = systemId;
             createRootsIfMissing();
-            if (pMgr.exists(new PropertyId(historiesId, LegacyVersioning.MARKER)) || fs.exists(MARKER_FILE)) {
-                // the switch was recorded before a restart
-                disabledHere = true;
-                LegacyVersioning.disable();
-            }
 
             this.ismLocking = ismLocking;
             sharedStateMgr = createItemStateManager(pMgr, systemId, ntReg, cacheFactory, ismLocking, nodeIdFactory);
@@ -205,7 +190,13 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             // create the virtual item state provider
             versProvider = new VersionItemStateProvider(historiesId, activitiesId, sharedStateMgr);
 
-        } catch (ItemStateException | FileSystemException e) {
+            // at the end, so a failed construction leaves the switch as it was
+            if (pMgr.exists(new PropertyId(historiesId, LegacyVersioning.MARKER))) {
+                // the switch was recorded before a restart
+                disabledHere = true;
+                LegacyVersioning.disable();
+            }
+        } catch (ItemStateException e) {
             throw new RepositoryException(e);
         }
     }
@@ -239,21 +230,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     /**
      * Records the switch on the root of the version storage, directly into the persistence manager.
      */
-    private void storeMarkerFile() throws RepositoryException {
-        try {
-            if (!fs.exists(MARKER_FILE)) {
-                OutputStream out = fs.getOutputStream(MARKER_FILE);
-                try {
-                    out.write("true".getBytes(StandardCharsets.UTF_8));
-                } finally {
-                    out.close();
-                }
-            }
-        } catch (FileSystemException | IOException e) {
-            throw new RepositoryException("Unable to record the switch in " + MARKER_FILE, e);
-        }
-    }
-
     private void storeMarker() throws ItemStateException {
         PropertyId markerId = new PropertyId(historiesId, LegacyVersioning.MARKER);
         if (pMgr.exists(markerId)) {
@@ -281,7 +257,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         VersioningLock.WriteLock lock = acquireWriteLock();
         try {
             try {
-                storeMarkerFile();
                 sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
                     public void run() throws ItemStateException {
                         storeMarker();
@@ -352,43 +327,48 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         }
         final BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
         VersioningLock.WriteLock lock = acquireWriteLock();
-        RepositoryException failure = null;
+        Exception failure = null;
         try {
             versProvider.evictAll();
             sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
                 public void run() throws ItemStateException {
                     // the version storage also keeps jcr:system, the parent of its roots
-                    ChangeLog system = snapshotSystemNode();
-                    ItemStateException failure = null;
+                    final ChangeLog system = snapshotSystemNode();
+                    Recovery recovery = new Recovery();
                     try {
                         bundlePm.removeAllContent();
                     } catch (ItemStateException e) {
-                        failure = e;
+                        recovery.fail(e);
                     }
                     // jcr:system, the roots and the record of the switch come back even when the
-                    // removal fails half way
+                    // removal fails half way, each step on its own
                     try {
                         if (!pMgr.exists(systemId)) {
                             pMgr.store(system);
                         }
+                    } catch (ItemStateException e) {
+                        recovery.fail(e);
+                    }
+                    try {
                         createRootsIfMissing();
+                    } catch (ItemStateException e) {
+                        recovery.fail(e);
+                    }
+                    try {
                         storeMarker();
                     } catch (ItemStateException e) {
-                        if (failure == null) {
-                            failure = e;
-                        } else {
-                            failure.addSuppressed(e);
-                        }
+                        recovery.fail(e);
                     }
-                    if (failure != null) {
-                        throw failure;
-                    }
+                    recovery.throwIfFailed();
                 }
             });
             log.info("Removed every version of the version storage");
         } catch (ItemStateException e) {
             failure = new RepositoryException("Unable to remove the versions", e);
-            throw failure;
+            throw (RepositoryException) failure;
+        } catch (RuntimeException e) {
+            failure = e;
+            throw e;
         } finally {
             try {
                 reloadAfterChange();
@@ -405,11 +385,36 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     }
 
     /**
+     * Keeps the first failure of the steps of a removal, and adds the later ones to it.
+     */
+    private static final class Recovery {
+        private ItemStateException first;
+
+        void fail(ItemStateException e) {
+            if (first == null) {
+                first = e;
+            } else {
+                first.addSuppressed(e);
+            }
+        }
+
+        void throwIfFailed() throws ItemStateException {
+            if (first != null) {
+                throw first;
+            }
+        }
+    }
+
+    /**
      * Copies jcr:system and its properties from the persistence manager into a change log that
-     * stores them again as new items.
+     * stores them again as new items. The change log is empty when jcr:system does not exist, after
+     * a removal that failed half way.
      */
     private ChangeLog snapshotSystemNode() throws ItemStateException {
         ChangeLog cl = new ChangeLog();
+        if (!pMgr.exists(systemId)) {
+            return cl;
+        }
         NodeState current = pMgr.load(systemId);
         NodeState copy = pMgr.createNew(systemId);
         copy.copy(current, false);

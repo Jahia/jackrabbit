@@ -257,7 +257,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             if (initVersionHistories(context, dirty)) {
                 // re-build the list of transient states because the previous call
                 // generated new transient state
-                dirty = getTransientStates(context.getItemStateManager());
+                dirty = getTransientStatesOrLogout(context);
             }
 
             // process 'new' or 'modified' transient states
@@ -912,7 +912,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                 throw new RepositoryException("Unable to read the state of " + id, e);
             }
             if (!hasVersioningPropertyName(nodeState)) {
-                // the common case: nothing to remove, so no node to instantiate
+                // In the common case, the node has no versioning property, so the cleanup skips it.
                 continue;
             }
             NodeImpl node = (NodeImpl) itemMgr.getItem(id, false);

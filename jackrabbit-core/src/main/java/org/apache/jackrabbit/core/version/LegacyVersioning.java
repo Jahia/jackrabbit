@@ -34,9 +34,9 @@ import org.slf4j.LoggerFactory;
  * </ul>
  * <p>
  * The switch goes one way while the repository runs. The repository records it in its version
- * storage and in a file of the version file system, reads that record at startup, and resets the
- * switch when it closes. The switch is a static field, because a JVM runs one Jahia repository.
- * Only the repository that turned the switch off resets it.
+ * storage, reads that record at startup, and resets the switch when it closes. The switch is a
+ * static field, because a JVM runs one Jahia repository. Only a repository that turned the switch
+ * off resets it.
  */
 public final class LegacyVersioning {
 
