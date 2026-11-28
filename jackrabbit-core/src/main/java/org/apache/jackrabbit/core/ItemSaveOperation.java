@@ -257,7 +257,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             if (initVersionHistories(context, dirty)) {
                 // re-build the list of transient states because the previous call
                 // generated new transient state
-                dirty = getTransientStatesOrLogout(context);
+                dirty = getTransientStates(context.getItemStateManager());
             }
 
             // process 'new' or 'modified' transient states

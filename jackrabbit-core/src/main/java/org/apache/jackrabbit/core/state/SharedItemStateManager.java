@@ -1022,11 +1022,12 @@ public class SharedItemStateManager
         }
 
         /**
-         * Returns true for a versioning property of a node once the JCR versioning is disabled. Its
-         * target is a version, which no caller reads any more, so the save keeps no reference to it.
+         * Returns true for a property that points to the version storage once the JCR versioning is
+         * disabled. No caller reads the references of a version any more, so the save keeps none for
+         * this property. The rows that exist stay until the removal of the version storage.
          */
         private boolean isLegacyVersioningReference(PropertyId id) {
-            return LegacyVersioning.isDisabled() && LegacyVersioning.NODE_PROPERTIES.contains(id.getName());
+            return LegacyVersioning.isDisabled() && LegacyVersioning.VERSION_STORAGE_REFERENCES.contains(id.getName());
         }
 
         private void addReferences(PropertyState property) throws ItemStateException {

@@ -148,11 +148,39 @@ public class LegacyVersioningTest extends TestCase {
         // jcr:system keeps its child entries, the roots of the version storage among them
         assertTrue(ivm.getPersistenceManager().load(RepositoryImpl.SYSTEM_ROOT_NODE_ID)
                 .hasChildNodeEntry(RepositoryImpl.VERSION_STORAGE_NODE_ID));
+        // the record of the switch survives the removal and the next startup
+        assertTrue(ivm.getPersistenceManager().exists(
+                new PropertyId(RepositoryImpl.VERSION_STORAGE_NODE_ID, LegacyVersioning.MARKER)));
 
         // the node that pointed to the removed history accepts a write, which cleans it
         node.setProperty("p", "v");
         session.save();
         assertNoVersioningProperty(node);
+
+        stop();
+        resetSwitch();
+        start();
+        assertTrue(LegacyVersioning.isDisabled());
+    }
+
+    public void testResidualReferenceKeepsItsIntegrity() throws Exception {
+        Node target = session.getRootNode().addNode("target", "nt:unstructured");
+        target.addMixin("mix:referenceable");
+        session.save();
+
+        versionManager().disableVersioning();
+
+        // a REFERENCE that shares its name with a versioning property, on a node that is not versionable
+        Node data = session.getRootNode().addNode("data", "nt:unstructured");
+        data.setProperty("jcr:configuration", target);
+        session.save();
+        target.remove();
+        try {
+            session.save();
+            fail("the referenced node must not be removable");
+        } catch (javax.jcr.ReferentialIntegrityException expected) {
+            session.refresh(false);
+        }
     }
 
     public void testRemoveAllVersionsNeedsTheSwitch() throws Exception {
@@ -383,7 +411,7 @@ public class LegacyVersioningTest extends TestCase {
         assertRefused("removeVersionHistory", new Call() { public void run() throws Exception { ((VersionHistoryImpl) history).removeVersionHistory(); } });
     }
 
-    public void testCleanupKeepsNoReferenceToVersions() throws Exception {
+    public void testCleanupLeavesTheReferencesOfAVersion() throws Exception {
         Node node = addVersionableNode("a");
         VersionManager vm = session.getWorkspace().getVersionManager();
         vm.checkin(node.getPath());

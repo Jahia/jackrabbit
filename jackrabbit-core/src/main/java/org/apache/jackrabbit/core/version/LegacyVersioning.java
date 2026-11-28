@@ -33,8 +33,9 @@ import org.slf4j.LoggerFactory;
  * <li>The label and removal calls of <code>VersionHistory</code> throw the same exception.</li>
  * </ul>
  * <p>
- * The switch goes one way while the repository runs. The repository records it in its version
- * storage, reads that record at startup, and resets the switch when it closes. The switch is a
+ * The switch goes one way while the repository runs. The repository records the switch in its
+ * version storage, reads that record at startup, and resets the switch when the repository
+ * closes. The switch is a
  * static field, because a JVM runs one Jahia repository. Only a repository that turned the switch
  * off resets it.
  */
@@ -53,6 +54,16 @@ public final class LegacyVersioning {
             NameConstants.JCR_MERGEFAILED,
             NameConstants.JCR_ACTIVITY,
             NameConstants.JCR_CONFIGURATION)));
+
+    /**
+     * The versioning properties of a node whose target lies in the version storage. The target of
+     * <code>jcr:configuration</code> lies in the workspace, so the list leaves it out.
+     */
+    public static final Set<Name> VERSION_STORAGE_REFERENCES = Collections.unmodifiableSet(new HashSet<Name>(Arrays.asList(
+            NameConstants.JCR_VERSIONHISTORY,
+            NameConstants.JCR_BASEVERSION,
+            NameConstants.JCR_PREDECESSORS,
+            NameConstants.JCR_ACTIVITY)));
 
     /**
      * The property on the root of the version storage that records the switch. The repository

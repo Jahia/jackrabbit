@@ -327,7 +327,20 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         }
         final BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
         VersioningLock.WriteLock lock = acquireWriteLock();
-        Exception failure = null;
+        boolean systemExists;
+        try {
+            systemExists = pMgr.exists(systemId);
+        } catch (ItemStateException e) {
+            throw new RepositoryException("Unable to read jcr:system in the version storage", e);
+        }
+        if (!systemExists) {
+            // a former removal failed after the TRUNCATE: the startup of the repository creates
+            // jcr:system again with its child entries
+            throw new RepositoryException("jcr:system is missing from the version storage: restart the "
+                    + "repository, then remove the versions again");
+        }
+        boolean done = false;
+        RepositoryException failure = null;
         try {
             versProvider.evictAll();
             sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
@@ -362,22 +375,24 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     recovery.throwIfFailed();
                 }
             });
+            done = true;
             log.info("Removed every version of the version storage");
         } catch (ItemStateException e) {
             failure = new RepositoryException("Unable to remove the versions", e);
-            throw (RepositoryException) failure;
-        } catch (RuntimeException e) {
-            failure = e;
-            throw e;
+            throw failure;
         } finally {
             try {
                 reloadAfterChange();
             } catch (RepositoryException e) {
-                if (failure == null) {
+                if (done) {
                     throw e;
                 }
-                // the first failure names the cause
-                failure.addSuppressed(e);
+                // the removal failed first, and its exception names the cause
+                if (failure != null) {
+                    failure.addSuppressed(e);
+                } else {
+                    log.warn("Unable to reload the version storage after a failed removal", e);
+                }
             } finally {
                 lock.release();
             }
@@ -407,14 +422,10 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
 
     /**
      * Copies jcr:system and its properties from the persistence manager into a change log that
-     * stores them again as new items. The change log is empty when jcr:system does not exist, after
-     * a removal that failed half way.
+     * stores them again as new items.
      */
     private ChangeLog snapshotSystemNode() throws ItemStateException {
         ChangeLog cl = new ChangeLog();
-        if (!pMgr.exists(systemId)) {
-            return cl;
-        }
         NodeState current = pMgr.load(systemId);
         NodeState copy = pMgr.createNew(systemId);
         copy.copy(current, false);
