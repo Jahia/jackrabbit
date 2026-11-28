@@ -48,6 +48,7 @@ import org.apache.jackrabbit.core.observation.EventStateCollectionFactory;
 import org.apache.jackrabbit.core.persistence.PersistenceManager;
 import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
 import org.apache.jackrabbit.core.state.ChangeLog;
+import org.apache.jackrabbit.core.state.DefaultISMLocking;
 import org.apache.jackrabbit.core.state.ISMLocking;
 import org.apache.jackrabbit.core.state.ItemState;
 import org.apache.jackrabbit.core.state.ItemStateCacheFactory;
@@ -131,6 +132,11 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     private final NodeId systemId;
 
     /**
+     * The item state locking of the version storage.
+     */
+    private final ISMLocking ismLocking;
+
+    /**
      * Map of returned items. this is kept for invalidating
      */
     private final Map<ItemId, InternalVersionItem> versionItems =
@@ -172,6 +178,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                 LegacyVersioning.disable();
             }
 
+            this.ismLocking = ismLocking;
             sharedStateMgr = createItemStateManager(pMgr, systemId, ntReg, cacheFactory, ismLocking, nodeIdFactory);
 
             stateMgr = LocalItemStateManager.createInstance(sharedStateMgr, escFactory, cacheFactory);
@@ -242,16 +249,39 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     public void disableVersioning() throws RepositoryException {
         VersioningLock.WriteLock lock = acquireWriteLock();
         try {
-            storeMarker();
-            sharedStateMgr.evictAllItemStates();
-            versProvider.evictAll();
-            stateMgr.evictAllItemStates();
-            loadRoots();
+            try {
+                sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
+                    public void run() throws ItemStateException {
+                        storeMarker();
+                    }
+                });
+            } catch (ItemStateException e) {
+                throw new RepositoryException("Unable to record the switch", e);
+            }
+            // the record exists, so the switch is off from now on, whatever follows
             LegacyVersioning.disable();
-        } catch (ItemStateException e) {
-            throw new RepositoryException("Unable to record the switch", e);
+            reloadAfterChange();
         } finally {
             lock.release();
+        }
+    }
+
+    /**
+     * Empties the caches of this version manager that lie above the shared item state manager,
+     * then loads the roots again.
+     */
+    private void reloadAfterChange() throws RepositoryException {
+        synchronized (versionItems) {
+            versionItems.clear();
+        }
+        stateMgr.evictAllItemStates();
+        // the provider is emptied outside the lock of the shared item state manager: its monitor is
+        // taken by a reader that then waits for that lock
+        versProvider.evictAll();
+        try {
+            loadRoots();
+        } catch (ItemStateException e) {
+            throw new RepositoryException("Unable to load the roots of the version storage", e);
         }
     }
 
@@ -282,32 +312,49 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             throw new RepositoryException("Unsupported persistence manager for the version storage: "
                     + pMgr.getClass().getName());
         }
+        if (!(ismLocking instanceof DefaultISMLocking)) {
+            // only the default locking takes a write lock that excludes every reader
+            throw new RepositoryException("Unsupported item state locking for the version storage: "
+                    + ismLocking.getClass().getName());
+        }
         final BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
         VersioningLock.WriteLock lock = acquireWriteLock();
         try {
+            versProvider.evictAll();
             sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
                 public void run() throws ItemStateException {
+                    ItemStateException failure = null;
                     try {
                         bundlePm.removeAllContent();
-                    } finally {
-                        // the roots and the record of the switch come back even when the removal
-                        // fails half way
+                    } catch (ItemStateException e) {
+                        failure = e;
+                    }
+                    // the roots and the record of the switch come back even when the removal
+                    // fails half way
+                    try {
                         createRootsIfMissing();
                         storeMarker();
+                    } catch (ItemStateException e) {
+                        if (failure == null) {
+                            failure = e;
+                        } else {
+                            failure.addSuppressed(e);
+                        }
+                    }
+                    if (failure != null) {
+                        throw failure;
                     }
                 }
             });
-            synchronized (versionItems) {
-                versionItems.clear();
-            }
-            stateMgr.evictAllItemStates();
-            versProvider.evictAll();
-            loadRoots();
             log.info("Removed every version of the version storage");
         } catch (ItemStateException e) {
             throw new RepositoryException("Unable to remove the versions", e);
         } finally {
-            lock.release();
+            try {
+                reloadAfterChange();
+            } finally {
+                lock.release();
+            }
         }
     }
 

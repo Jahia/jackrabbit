@@ -710,6 +710,9 @@ public class BundleDbPersistenceManager
      * Removes every row of the tables of this persistence manager with a TRUNCATE, and empties its
      * bundle cache. Jahia calls it on the persistence manager of the version storage only, once the
      * JCR versioning is disabled. The item state managers above it keep their own caches.
+     * <p>
+     * The database account needs the privilege to truncate the tables: their ownership, or DROP on
+     * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
      * @throws ItemStateException if a table cannot be emptied
      */
@@ -718,11 +721,12 @@ public class BundleDbPersistenceManager
             throw new IllegalStateException("not initialized");
         }
         try {
-            for (String table : new String[] {"REFS", "BINVAL", "BUNDLE"}) {
+            // BUNDLE first: a bundle never remains without its binaries
+            for (String table : new String[] {"BUNDLE", "REFS", "BINVAL"}) {
                 String name = schemaObjectPrefix + table;
                 try {
                     // a TRUNCATE takes a short time whatever the size of the table, and a DELETE
-                    // would hold this persistence manager for as long as it runs
+                    // would block this persistence manager for as long as it runs
                     conHelper.exec("truncate table " + name);
                 } catch (SQLException e) {
                     throw new ItemStateException("Unable to truncate " + name, e);

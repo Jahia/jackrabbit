@@ -8,6 +8,7 @@ import java.util.Set;
 import javax.jcr.UnsupportedRepositoryOperationException;
 
 import org.apache.jackrabbit.spi.Name;
+import org.apache.jackrabbit.spi.QPropertyDefinition;
 import org.apache.jackrabbit.spi.commons.name.NameConstants;
 import org.apache.jackrabbit.spi.commons.name.NameFactoryImpl;
 import org.slf4j.Logger;
@@ -17,15 +18,23 @@ import org.slf4j.LoggerFactory;
  * Jahia switch that turns off the JCR versioning of the repository.
  * <p>
  * Once disabled, the repository creates no version history and treats every node as checked out.
- * <code>checkout</code> does nothing. The other calls of the version API that write or read the
- * version storage throw an {@link UnsupportedRepositoryOperationException}: the calls of
- * <code>VersionManager</code>, the label and removal calls of <code>VersionHistory</code>, and
- * the activity and configuration calls. A save removes the versioning properties of each
- * versionable node it writes.
+ * A save removes the versioning properties of each versionable node it writes.
+ * <p>
+ * The version API behaves as follows:
+ * <ul>
+ * <li><code>checkout</code> resolves its path and does nothing else, and <code>isCheckedOut</code>
+ * returns true.</li>
+ * <li><code>setActivity</code> and <code>getActivity</code> keep working, because they only
+ * change the session.</li>
+ * <li>Every other call of <code>VersionManager</code> throws an
+ * {@link UnsupportedRepositoryOperationException}, <code>update</code> included, on any node.</li>
+ * <li>The label and removal calls of <code>VersionHistory</code> throw the same exception.</li>
+ * </ul>
  * <p>
  * The switch goes one way while the repository runs. The repository records it in its version
- * storage, reads that record at startup, and resets the switch when it closes. A JVM runs one
- * Jahia repository, so the switch is a static field.
+ * storage, reads that record at startup, and resets the switch when it closes. The switch is a
+ * static field, because a JVM runs one Jahia repository. A tool that opens a second repository in
+ * the same JVM, such as <code>RepositoryCopier</code>, resets it when that repository closes.
  */
 public final class LegacyVersioning {
 
@@ -55,13 +64,28 @@ public final class LegacyVersioning {
     }
 
     /**
-     * Turns the versioning off for the life of the JVM.
+     * Turns the versioning off for the life of the repository. Only the version manager calls it,
+     * after it records the switch in the version storage.
      */
-    public static synchronized void disable() {
+    static synchronized void disable() {
         if (!disabled) {
             disabled = true;
             log.info("JCR versioning is disabled");
         }
+    }
+
+    /**
+     * Returns true when the given definition is a versioning property of a node: a property that
+     * <code>mix:versionable</code> or <code>mix:simpleVersionable</code> declares.
+     *
+     * @param def the definition of the property
+     * @return true for a versioning property
+     */
+    public static boolean isVersioningProperty(QPropertyDefinition def) {
+        Name declaringType = def.getDeclaringNodeType();
+        return NODE_PROPERTIES.contains(def.getName())
+                && (NameConstants.MIX_VERSIONABLE.equals(declaringType)
+                || NameConstants.MIX_SIMPLE_VERSIONABLE.equals(declaringType));
     }
 
     /**

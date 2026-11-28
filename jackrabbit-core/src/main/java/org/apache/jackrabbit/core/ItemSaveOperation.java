@@ -67,6 +67,7 @@ import org.apache.jackrabbit.spi.Path;
 import org.apache.jackrabbit.spi.QItemDefinition;
 import org.apache.jackrabbit.spi.QPropertyDefinition;
 import org.apache.jackrabbit.spi.commons.name.NameConstants;
+import org.apache.jackrabbit.spi.commons.nodetype.PropertyDefinitionImpl;
 import org.apache.jackrabbit.util.Text;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -120,7 +121,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             Set<ItemId> cleaned = removeVersioningProperties(context, dirty);
             if (!cleaned.isEmpty()) {
                 dirty = getTransientStates(stateMgr);
-                // the saved item itself may only now be transient, and this.state still holds its
+                // the saved item itself may only now be transient, and this.state still contains its
                 // former state
                 if (cleaned.contains(state.getId()) && !dirtyIds.contains(state.getId())) {
                     try {
@@ -893,18 +894,35 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                 nodeIds.add(itemState.getParentId());
             }
         }
+        SessionItemStateManager stateMgr = context.getItemStateManager();
         Set<ItemId> cleaned = new HashSet<ItemId>();
         for (NodeId id : nodeIds) {
             NodeImpl node = (NodeImpl) itemMgr.getItem(id, false);
             if (!node.isNodeType(NameConstants.MIX_SIMPLE_VERSIONABLE)) {
-                // a property of the same name on another node is no versioning property
+                // a node that is not versionable has no versioning property
                 continue;
             }
             for (Name name : LegacyVersioning.NODE_PROPERTIES) {
-                if (node.getNodeState().hasPropertyName(name)) {
-                    node.removeChildProperty(name);
-                    cleaned.add(id);
+                if (!node.getNodeState().hasPropertyName(name)) {
+                    continue;
                 }
+                PropertyId propId = new PropertyId(id, name);
+                if (!stateMgr.hasItemState(propId)) {
+                    // the save of another session removed the property already: drop its name,
+                    // and the merge of the node states accepts the change
+                    ((NodeState) node.getOrCreateTransientItemState()).removePropertyName(name);
+                    cleaned.add(id);
+                    continue;
+                }
+                PropertyImpl prop = (PropertyImpl) itemMgr.getItem(propId);
+                QPropertyDefinition def =
+                        ((PropertyDefinitionImpl) prop.getDefinition()).unwrap();
+                if (!LegacyVersioning.isVersioningProperty(def)) {
+                    // a residual property of the same name stays
+                    continue;
+                }
+                node.removeChildProperty(name);
+                cleaned.add(id);
             }
         }
         return cleaned;

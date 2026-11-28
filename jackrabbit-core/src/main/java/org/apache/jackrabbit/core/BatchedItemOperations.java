@@ -1757,10 +1757,6 @@ public class BatchedItemOperations extends ItemValidator {
                 if (!srcAccessMgr.canRead(propPath, propId)) {
                     continue;
                 }
-                if (versioningDisabled && versionable && LegacyVersioning.NODE_PROPERTIES.contains(propName)) {
-                    // the copy or the clone of a versionable node carries no versioning property
-                    continue;
-                }
                 PropertyState srcChildState =
                         (PropertyState) srcStateMgr.getItemState(propId);
 
@@ -1776,6 +1772,10 @@ public class BatchedItemOperations extends ItemValidator {
                         srcChildState.isMultiValued());
                 if (NameConstants.MIX_LOCKABLE.equals(def.getDeclaringNodeType())) {
                     // skip properties defined by mix:lockable
+                    continue;
+                }
+                if (versioningDisabled && LegacyVersioning.isVersioningProperty(def)) {
+                    // the copy or the clone carries no versioning property
                     continue;
                 }
 

@@ -22,6 +22,7 @@ import org.apache.jackrabbit.core.config.RepositoryConfig;
 import org.apache.jackrabbit.core.persistence.IterablePersistenceManager;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
 import org.apache.jackrabbit.core.version.LegacyVersioning;
+import org.apache.jackrabbit.core.version.VersionHistoryImpl;
 
 /**
  * Tests the Jahia switch that disables the JCR versioning, on a repository of its own. The switch
@@ -304,6 +305,86 @@ public class LegacyVersioningTest extends TestCase {
             assertEquals(2, storage.getProperties().getSize());
         } finally {
             fresh.logout();
+        }
+    }
+
+    public void testConcurrentSessionsStillMerge() throws Exception {
+        Node node = addVersionableNode("a");
+        node.setProperty("p", "v1");
+        session.save();
+
+        versionManager().disableVersioning();
+
+        // the second session changes /a and keeps the former list of its property names
+        Session other = login();
+        try {
+            other.getNode("/a").addNode("child", "nt:unstructured");
+            // the first session saves /a, and its cleanup removes the versioning properties
+            node.setProperty("p", "v2");
+            session.save();
+            other.save();
+            assertTrue(session.getNode("/a").hasNode("child"));
+            assertEquals("v2", other.getNode("/a").getProperty("p").getString());
+            assertNoVersioningProperty(other.getNode("/a"));
+        } finally {
+            other.logout();
+        }
+    }
+
+    public void testSimpleVersionableNodeKeepsResidualProperties() throws Exception {
+        Node node = session.getRootNode().addNode("simple", "nt:unstructured");
+        node.addMixin("mix:simpleVersionable");
+        node.setProperty("jcr:configuration", "prod");
+        session.save();
+
+        versionManager().disableVersioning();
+
+        node.setProperty("x", "1");
+        session.save();
+        assertEquals("prod", node.getProperty("jcr:configuration").getString());
+        assertFalse(node.hasProperty("jcr:isCheckedOut"));
+        session.getWorkspace().copy("/simple", "/simple2");
+        assertEquals("prod", session.getNode("/simple2").getProperty("jcr:configuration").getString());
+    }
+
+    public void testEveryGuardedCallIsRefused() throws Exception {
+        final Node node = addVersionableNode("a");
+        final VersionManager vm = session.getWorkspace().getVersionManager();
+        final Version version = vm.checkin(node.getPath());
+        vm.checkout(node.getPath());
+        final VersionHistory history = vm.getVersionHistory(node.getPath());
+        history.addVersionLabel(version.getName(), "label", false);
+        final Node activity = vm.createActivity("activity");
+
+        versionManager().disableVersioning();
+
+        final String path = node.getPath();
+        assertRefused("checkin", new Call() { public void run() throws Exception { vm.checkin(path); } });
+        assertRefused("checkpoint", new Call() { public void run() throws Exception { vm.checkpoint(path); } });
+        assertRefused("getBaseVersion", new Call() { public void run() throws Exception { vm.getBaseVersion(path); } });
+        assertRefused("restore", new Call() { public void run() throws Exception { vm.restore(path, version.getName(), true); } });
+        assertRefused("restoreByLabel", new Call() { public void run() throws Exception { vm.restoreByLabel(path, "label", true); } });
+        assertRefused("node restore", new Call() { public void run() throws Exception { node.restore(version, true); } });
+        assertRefused("merge", new Call() { public void run() throws Exception { vm.merge(path, "default", true); } });
+        assertRefused("doneMerge", new Call() { public void run() throws Exception { vm.doneMerge(path, version); } });
+        assertRefused("cancelMerge", new Call() { public void run() throws Exception { vm.cancelMerge(path, version); } });
+        assertRefused("update", new Call() { public void run() throws Exception { node.update("default"); } });
+        assertRefused("removeActivity", new Call() { public void run() throws Exception { vm.removeActivity(activity); } });
+        assertRefused("activity merge", new Call() { public void run() throws Exception { vm.merge(activity); } });
+        assertRefused("removeVersionLabel", new Call() { public void run() throws Exception { history.removeVersionLabel("label"); } });
+        assertRefused("removeVersionHistory", new Call() { public void run() throws Exception { ((VersionHistoryImpl) history).removeVersionHistory(); } });
+    }
+
+    private interface Call {
+        void run() throws Exception;
+    }
+
+    private static void assertRefused(String name, Call call) throws Exception {
+        try {
+            call.run();
+            fail(name + " must be refused once the versioning is disabled");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the call is refused
         }
     }
 
