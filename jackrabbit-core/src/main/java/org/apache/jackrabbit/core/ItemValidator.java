@@ -38,11 +38,13 @@ import org.apache.jackrabbit.core.session.SessionOperation;
 import org.apache.jackrabbit.core.state.NodeState;
 import org.apache.jackrabbit.core.state.PropertyState;
 import org.apache.jackrabbit.core.value.InternalValue;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.Path;
 import org.apache.jackrabbit.spi.QPropertyDefinition;
 import org.apache.jackrabbit.spi.QItemDefinition;
 import org.apache.jackrabbit.spi.QNodeDefinition;
+import org.apache.jackrabbit.spi.commons.name.NameConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -185,6 +187,12 @@ public class ItemValidator {
         }
         // mandatory properties
         for (QPropertyDefinition pd : entPrimaryAndMixins.getMandatoryPropDefs()) {
+            if (LegacyVersioning.isDisabled()
+                    && (NameConstants.MIX_VERSIONABLE.equals(pd.getDeclaringNodeType())
+                    || NameConstants.MIX_SIMPLE_VERSIONABLE.equals(pd.getDeclaringNodeType()))) {
+                // with the versioning disabled, a node keeps no versioning property
+                continue;
+            }
             if (!nodeState.hasPropertyName(pd.getName())) {
                 String msg = safeGetJCRPath(nodeState.getNodeId())
                         + ": mandatory property " + pd.getName()

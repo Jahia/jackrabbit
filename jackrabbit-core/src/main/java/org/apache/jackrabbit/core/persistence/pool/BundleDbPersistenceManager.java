@@ -707,9 +707,9 @@ public class BundleDbPersistenceManager
     }
 
     /**
-     * Removes every row of the tables of this persistence manager, and empties its bundle cache.
-     * Jahia calls it on the persistence manager of the version storage only, once the JCR
-     * versioning is disabled: the item state managers above it keep their own caches.
+     * Removes every row of the tables of this persistence manager with a TRUNCATE, and empties its
+     * bundle cache. Jahia calls it on the persistence manager of the version storage only, once the
+     * JCR versioning is disabled. The item state managers above it keep their own caches.
      *
      * @throws ItemStateException if a table cannot be emptied
      */
@@ -717,21 +717,20 @@ public class BundleDbPersistenceManager
         if (!initialized) {
             throw new IllegalStateException("not initialized");
         }
-        for (String table : new String[] {"BUNDLE", "REFS", "BINVAL"}) {
-            String name = schemaObjectPrefix + table;
-            try {
-                conHelper.exec("truncate table " + name);
-            } catch (SQLException e) {
-                // a database without TRUNCATE, or a missing privilege, falls back to a delete
-                log.warn("Unable to truncate {}, deleting its rows: {}", name, e.getMessage());
+        try {
+            for (String table : new String[] {"REFS", "BINVAL", "BUNDLE"}) {
+                String name = schemaObjectPrefix + table;
                 try {
-                    conHelper.exec("delete from " + name);
-                } catch (SQLException e2) {
-                    throw new ItemStateException("Unable to empty " + name, e2);
+                    // a TRUNCATE takes a short time whatever the size of the table, and a DELETE
+                    // would hold this persistence manager for as long as it runs
+                    conHelper.exec("truncate table " + name);
+                } catch (SQLException e) {
+                    throw new ItemStateException("Unable to truncate " + name, e);
                 }
             }
+        } finally {
+            evictAllBundles();
         }
-        evictAllBundles();
     }
 
     /**

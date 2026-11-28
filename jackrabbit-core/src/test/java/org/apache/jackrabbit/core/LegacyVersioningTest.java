@@ -1,28 +1,18 @@
-/*
- * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
 package org.apache.jackrabbit.core;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 
+import javax.jcr.ImportUUIDBehavior;
 import javax.jcr.Node;
+import javax.jcr.PathNotFoundException;
 import javax.jcr.Session;
 import javax.jcr.SimpleCredentials;
 import javax.jcr.UnsupportedRepositoryOperationException;
+import javax.jcr.version.Version;
+import javax.jcr.version.VersionHistory;
 import javax.jcr.version.VersionManager;
 
 import junit.framework.TestCase;
@@ -34,7 +24,7 @@ import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
 import org.apache.jackrabbit.core.version.LegacyVersioning;
 
 /**
- * Tests the Jahia switch that disables the JCR versioning, on a repository of its own: the switch
+ * Tests the Jahia switch that disables the JCR versioning, on a repository of its own. The switch
  * is global to the JVM, and the other tests of the suite share one repository.
  */
 public class LegacyVersioningTest extends TestCase {
@@ -42,7 +32,8 @@ public class LegacyVersioningTest extends TestCase {
     private static final File HOME = new File("target", "LegacyVersioningTest");
 
     private static final String[] VERSIONING_PROPERTIES = {
-            "jcr:versionHistory", "jcr:baseVersion", "jcr:predecessors", "jcr:isCheckedOut"};
+            "jcr:versionHistory", "jcr:baseVersion", "jcr:predecessors", "jcr:isCheckedOut",
+            "jcr:mergeFailed", "jcr:activity", "jcr:configuration"};
 
     private RepositoryImpl repository;
 
@@ -159,7 +150,7 @@ public class LegacyVersioningTest extends TestCase {
         try {
             versionManager().removeAllVersions();
             fail("the removal must be refused while the versioning is enabled");
-        } catch (IllegalStateException expected) {
+        } catch (UnsupportedRepositoryOperationException expected) {
             // the switch is still on
         }
     }
@@ -178,9 +169,151 @@ public class LegacyVersioningTest extends TestCase {
         assertNoVersioningProperty(node);
     }
 
+    public void testNodeSaveCleansTheNode() throws Exception {
+        Node node = addVersionableNode("a");
+        node.setProperty("p", "v1");
+        session.save();
+
+        versionManager().disableVersioning();
+
+        // an edit of an existing property, saved through the node itself
+        node.setProperty("p", "v2");
+        node.save();
+        assertFalse(session.hasPendingChanges());
+        assertNoVersioningProperty(node);
+        Session other = login();
+        try {
+            assertNoVersioningProperty(other.getNode("/a"));
+            assertEquals("v2", other.getNode("/a").getProperty("p").getString());
+        } finally {
+            other.logout();
+        }
+    }
+
+    public void testNonVersionableNodeKeepsItsProperties() throws Exception {
+        Node node = session.getRootNode().addNode("data", "nt:unstructured");
+        node.setProperty("jcr:configuration", "prod");
+        session.save();
+
+        versionManager().disableVersioning();
+
+        node.setProperty("x", "1");
+        session.save();
+        assertEquals("prod", node.getProperty("jcr:configuration").getString());
+        session.getWorkspace().copy("/data", "/data2");
+        assertEquals("prod", session.getNode("/data2").getProperty("jcr:configuration").getString());
+    }
+
+    public void testImportCreatesNoVersionHistory() throws Exception {
+        versionManager().disableVersioning();
+
+        String xml = "<imported xmlns:jcr=\"http://www.jcp.org/jcr/1.0\""
+                + " jcr:primaryType=\"nt:unstructured\" jcr:mixinTypes=\"mix:versionable\"/>";
+        session.getWorkspace().importXML("/", new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)),
+                ImportUUIDBehavior.IMPORT_UUID_CREATE_NEW);
+
+        Node imported = session.getNode("/imported");
+        // the node type creates jcr:isCheckedOut, and the next save of the node removes it
+        assertFalse(imported.hasProperty("jcr:versionHistory"));
+        assertFalse(imported.hasProperty("jcr:baseVersion"));
+        assertFalse(imported.hasProperty("jcr:predecessors"));
+        assertFalse(session.getNode("/jcr:system/jcr:versionStorage").hasNodes());
+        imported.setProperty("p", "v");
+        session.save();
+        assertNoVersioningProperty(imported);
+    }
+
+    public void testCloneCarriesNoVersioningProperty() throws Exception {
+        addVersionableNode("a");
+        session.getWorkspace().createWorkspace("other");
+
+        versionManager().disableVersioning();
+
+        Session other = repository.login(new SimpleCredentials("admin", "admin".toCharArray()), "other");
+        try {
+            other.getWorkspace().clone("default", "/a", "/a", false);
+            assertNoVersioningProperty(other.getNode("/a"));
+        } finally {
+            other.logout();
+        }
+    }
+
+    public void testWorkspaceCopyIntoCheckedInParent() throws Exception {
+        Node parent = addVersionableNode("parent");
+        session.getRootNode().addNode("source", "nt:unstructured");
+        session.save();
+        session.getWorkspace().getVersionManager().checkin(parent.getPath());
+
+        versionManager().disableVersioning();
+
+        session.getWorkspace().copy("/source", "/parent/child");
+        assertTrue(session.nodeExists("/parent/child"));
+    }
+
+    public void testHistoryWritesAreRefused() throws Exception {
+        Node node = addVersionableNode("a");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        Version version = vm.checkin(node.getPath());
+        vm.checkout(node.getPath());
+        VersionHistory history = vm.getVersionHistory(node.getPath());
+
+        versionManager().disableVersioning();
+
+        try {
+            history.addVersionLabel(version.getName(), "label", false);
+            fail("addVersionLabel must be refused once the versioning is disabled");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version history refuses
+        }
+        try {
+            history.removeVersion(version.getName());
+            fail("removeVersion must be refused once the versioning is disabled");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version history refuses
+        }
+        try {
+            vm.createActivity("activity");
+            fail("createActivity must be refused once the versioning is disabled");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version manager refuses
+        }
+        try {
+            vm.createConfiguration(node.getPath());
+            fail("createConfiguration must be refused once the versioning is disabled");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version manager refuses
+        }
+    }
+
+    public void testCheckoutOfAMissingPathThrows() throws Exception {
+        versionManager().disableVersioning();
+        try {
+            session.getWorkspace().getVersionManager().checkout("/missing");
+            fail("checkout must still resolve its path");
+        } catch (PathNotFoundException expected) {
+            // the path does not exist
+        }
+    }
+
+    public void testRecordOfTheSwitchIsReadable() throws Exception {
+        versionManager().disableVersioning();
+        Session fresh = login();
+        try {
+            Node storage = fresh.getNode("/jcr:system/jcr:versionStorage");
+            assertTrue(storage.getProperty("rep:legacyVersioningDisabled").getBoolean());
+            assertEquals(2, storage.getProperties().getSize());
+        } finally {
+            fresh.logout();
+        }
+    }
+
     private void start() throws Exception {
         repository = RepositoryImpl.create(RepositoryConfig.install(HOME));
-        session = repository.login(new SimpleCredentials("admin", "admin".toCharArray()));
+        session = login();
+    }
+
+    private Session login() throws Exception {
+        return repository.login(new SimpleCredentials("admin", "admin".toCharArray()));
     }
 
     private void stop() {

@@ -111,8 +111,28 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
 
         // with the versioning disabled, the save removes the versioning properties of the nodes it
         // writes, before it collects the removed states
-        if (LegacyVersioning.isDisabled() && removeVersioningProperties(context, dirty)) {
-            dirty = getTransientStates(context.getItemStateManager());
+        Set<ItemId> cleanedOnly = Collections.emptySet();
+        if (LegacyVersioning.isDisabled()) {
+            Set<ItemId> dirtyIds = new HashSet<ItemId>();
+            for (ItemState itemState : dirty) {
+                dirtyIds.add(itemState.getId());
+            }
+            Set<ItemId> cleaned = removeVersioningProperties(context, dirty);
+            if (!cleaned.isEmpty()) {
+                dirty = getTransientStates(stateMgr);
+                // the saved item itself may only now be transient, and this.state still holds its
+                // former state
+                if (cleaned.contains(state.getId()) && !dirtyIds.contains(state.getId())) {
+                    try {
+                        dirty.add(stateMgr.getTransientItemState(state.getId()));
+                    } catch (ItemStateException e) {
+                        throw new RepositoryException("Unable to read the cleaned state of " + state.getId(), e);
+                    }
+                }
+                // a node that only the cleanup changed skips the validation of its node type
+                cleanedOnly = new HashSet<ItemId>(cleaned);
+                cleanedOnly.removeAll(dirtyIds);
+            }
         }
 
         /**
@@ -221,7 +241,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
 
         // validate access and node type constraints
         // (this will also validate child removals)
-        validateTransientItems(context, dirty, removed);
+        validateTransientItems(context, dirty, removed, cleanedOnly);
 
         // start the update operation
         try {
@@ -432,7 +452,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
      */
     private void validateTransientItems(
             SessionContext context,
-            Iterable<ItemState> dirty, Iterable<ItemState> removed)
+            Iterable<ItemState> dirty, Iterable<ItemState> removed, Set<ItemId> cleanedOnly)
             throws RepositoryException {
         SessionImpl session = context.getSessionImpl();
         ItemManager itemMgr = context.getItemManager();
@@ -442,6 +462,10 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
         NodeTypeManagerImpl ntMgr = context.getNodeTypeManager();
         // walk through list of dirty transient items and validate each
         for (ItemState itemState : dirty) {
+            if (cleanedOnly.contains(itemState.getId())) {
+                // the save removed the versioning properties of this node, and changed nothing else
+                continue;
+            }
             ItemDefinition def;
             if (itemState.isNode()) {
                 def = itemMgr.getDefinition((NodeState) itemState);
@@ -850,13 +874,13 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
     }
 
     /**
-     * Removes the versioning properties of each node that the given transient states touch: a
-     * transient node, or the parent of a transient property. The JCR versioning is disabled, so the
-     * targets of these properties no longer exist.
+     * Removes the versioning properties of each versionable node that the given transient states
+     * touch: a transient node, or the parent of a transient property. The JCR versioning is
+     * disabled, so the targets of these properties no longer exist.
      *
-     * @return true if this call generated new transient state; otherwise false
+     * @return the ids of the nodes that lost a property
      */
-    private boolean removeVersioningProperties(
+    private Set<ItemId> removeVersioningProperties(
             SessionContext context, Iterable<ItemState> states)
             throws RepositoryException {
         ItemManager itemMgr = context.getItemManager();
@@ -869,18 +893,21 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                 nodeIds.add(itemState.getParentId());
             }
         }
-        boolean createdTransientState = false;
+        Set<ItemId> cleaned = new HashSet<ItemId>();
         for (NodeId id : nodeIds) {
             NodeImpl node = (NodeImpl) itemMgr.getItem(id, false);
-            NodeState nodeState = node.getNodeState();
+            if (!node.isNodeType(NameConstants.MIX_SIMPLE_VERSIONABLE)) {
+                // a property of the same name on another node is no versioning property
+                continue;
+            }
             for (Name name : LegacyVersioning.NODE_PROPERTIES) {
-                if (nodeState.hasPropertyName(name)) {
+                if (node.getNodeState().hasPropertyName(name)) {
                     node.removeChildProperty(name);
-                    createdTransientState = true;
+                    cleaned.add(id);
                 }
             }
         }
-        return createdTransientState;
+        return cleaned;
     }
 
     /**

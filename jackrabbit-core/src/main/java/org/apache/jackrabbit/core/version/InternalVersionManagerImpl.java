@@ -26,6 +26,7 @@ import javax.jcr.InvalidItemStateException;
 import javax.jcr.PropertyType;
 import javax.jcr.RepositoryException;
 import javax.jcr.Session;
+import javax.jcr.UnsupportedRepositoryOperationException;
 import javax.jcr.version.ActivityViolationException;
 import javax.jcr.version.VersionException;
 
@@ -233,8 +234,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     }
 
     /**
-     * Turns the JCR versioning off for good: records the switch in the version storage, so that it
-     * survives a restart, then turns it off in this JVM.
+     * Turns the JCR versioning off for good. The method records the switch in the version storage,
+     * so that it survives a restart, then turns it off in this JVM.
      *
      * @throws RepositoryException if the switch cannot be recorded
      */
@@ -270,26 +271,36 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * the version storage on this cluster node only. A session opened before the removal keeps the
      * item states it cached until it logs out.
      *
-     * @throws RepositoryException if the versioning is enabled, or if the removal fails
+     * @throws UnsupportedRepositoryOperationException if the versioning is enabled
+     * @throws RepositoryException if the removal fails
      */
     public void removeAllVersions() throws RepositoryException {
         if (!LegacyVersioning.isDisabled()) {
-            throw new IllegalStateException("The JCR versioning must be disabled first");
+            throw new UnsupportedRepositoryOperationException("The JCR versioning must be disabled first");
         }
         if (!(pMgr instanceof BundleDbPersistenceManager)) {
             throw new RepositoryException("Unsupported persistence manager for the version storage: "
                     + pMgr.getClass().getName());
         }
+        final BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
         VersioningLock.WriteLock lock = acquireWriteLock();
         try {
-            ((BundleDbPersistenceManager) pMgr).removeAllContent();
-            createRootsIfMissing();
-            storeMarker();
+            sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
+                public void run() throws ItemStateException {
+                    try {
+                        bundlePm.removeAllContent();
+                    } finally {
+                        // the roots and the record of the switch come back even when the removal
+                        // fails half way
+                        createRootsIfMissing();
+                        storeMarker();
+                    }
+                }
+            });
             synchronized (versionItems) {
                 versionItems.clear();
             }
             stateMgr.evictAllItemStates();
-            sharedStateMgr.evictAllItemStates();
             versProvider.evictAll();
             loadRoots();
             log.info("Removed every version of the version storage");
@@ -320,6 +331,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * {@inheritDoc}
      */
     public void close() throws Exception {
+        // the switch belongs to this repository, and the next one reads its own record
+        LegacyVersioning.reset();
         pMgr.close();
         fs.close();
     }

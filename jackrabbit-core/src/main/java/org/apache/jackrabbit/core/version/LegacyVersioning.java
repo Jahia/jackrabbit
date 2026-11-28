@@ -1,19 +1,3 @@
-/*
- * Licensed to the Apache Software Foundation (ASF) under one or more
- * contributor license agreements.  See the NOTICE file distributed with
- * this work for additional information regarding copyright ownership.
- * The ASF licenses this file to You under the Apache License, Version 2.0
- * (the "License"); you may not use this file except in compliance with
- * the License.  You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
 package org.apache.jackrabbit.core.version;
 
 import java.util.Arrays;
@@ -32,9 +16,16 @@ import org.slf4j.LoggerFactory;
 /**
  * Jahia switch that turns off the JCR versioning of the repository.
  * <p>
- * Once disabled, the repository creates no version history, treats every node as checked out, and
- * refuses every call of the version API. A save removes the versioning properties of each node it
- * writes. The switch goes one way: nothing turns the versioning on again in the same JVM.
+ * Once disabled, the repository creates no version history and treats every node as checked out.
+ * <code>checkout</code> does nothing. The other calls of the version API that write or read the
+ * version storage throw an {@link UnsupportedRepositoryOperationException}: the calls of
+ * <code>VersionManager</code>, the label and removal calls of <code>VersionHistory</code>, and
+ * the activity and configuration calls. A save removes the versioning properties of each
+ * versionable node it writes.
+ * <p>
+ * The switch goes one way while the repository runs. The repository records it in its version
+ * storage, reads that record at startup, and resets the switch when it closes. A JVM runs one
+ * Jahia repository, so the switch is a static field.
  */
 public final class LegacyVersioning {
 
@@ -71,6 +62,14 @@ public final class LegacyVersioning {
             disabled = true;
             log.info("JCR versioning is disabled");
         }
+    }
+
+    /**
+     * Turns the versioning on again, when the repository closes. The next repository reads the
+     * record of its own version storage at startup.
+     */
+    static synchronized void reset() {
+        disabled = false;
     }
 
     public static boolean isDisabled() {

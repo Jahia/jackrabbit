@@ -462,6 +462,30 @@ public class SharedItemStateManager
     }
 
     /**
+     * Runs a change of the persistence manager under the write lock of this manager, then evicts
+     * every item state from its cache. No reader can cache a state that the change removed.
+     *
+     * @param change the change of the persistence manager
+     * @throws ItemStateException if the lock cannot be acquired, or if the change fails
+     */
+    public void changeAndEvictAll(Change change) throws ItemStateException {
+        ISMLocking.WriteLock lock = acquireWriteLock(null);
+        try {
+            change.run();
+        } finally {
+            cache.evictAll();
+            lock.release();
+        }
+    }
+
+    /**
+     * A change of the persistence manager that {@link #changeAndEvictAll(Change)} runs.
+     */
+    public interface Change {
+        void run() throws ItemStateException;
+    }
+
+    /**
      * Disposes this <code>SharedItemStateManager</code> and frees resources.
      */
     public void dispose() {

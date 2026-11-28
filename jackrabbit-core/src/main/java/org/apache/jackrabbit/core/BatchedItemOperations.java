@@ -1757,8 +1757,8 @@ public class BatchedItemOperations extends ItemValidator {
                 if (!srcAccessMgr.canRead(propPath, propId)) {
                     continue;
                 }
-                if (versioningDisabled && LegacyVersioning.NODE_PROPERTIES.contains(propName)) {
-                    // the copy or the clone carries no versioning property
+                if (versioningDisabled && versionable && LegacyVersioning.NODE_PROPERTIES.contains(propName)) {
+                    // the copy or the clone of a versionable node carries no versioning property
                     continue;
                 }
                 PropertyState srcChildState =
