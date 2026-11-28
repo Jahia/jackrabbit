@@ -128,6 +128,14 @@ class VersionItemStateProvider implements VirtualItemStateProvider, ItemStateLis
     }
 
     /**
+     * Forgets every item state this provider returned, so that the next read loads it again from
+     * the item state manager.
+     */
+    synchronized void evictAll() {
+        items.clear();
+    }
+
+    /**
      * @inheritDoc
      */
     public boolean setNodeReferences(ChangeLog references) {

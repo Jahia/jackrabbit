@@ -243,6 +243,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         try {
             storeMarker();
             sharedStateMgr.evictAllItemStates();
+            versProvider.evictAll();
             stateMgr.evictAllItemStates();
             loadRoots();
             LegacyVersioning.disable();
@@ -266,7 +267,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * level of the persistence manager. Jahia calls it once the JCR versioning is disabled, so no
      * reader nor writer of the version storage remains. The removal writes no cluster journal
      * record, fires no observation event and updates no search index. It empties the caches of
-     * this cluster node only.
+     * the version storage on this cluster node only. A session opened before the removal keeps the
+     * item states it cached until it logs out.
      *
      * @throws RepositoryException if the versioning is enabled, or if the removal fails
      */
@@ -288,6 +290,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             }
             stateMgr.evictAllItemStates();
             sharedStateMgr.evictAllItemStates();
+            versProvider.evictAll();
             loadRoots();
             log.info("Removed every version of the version storage");
         } catch (ItemStateException e) {
