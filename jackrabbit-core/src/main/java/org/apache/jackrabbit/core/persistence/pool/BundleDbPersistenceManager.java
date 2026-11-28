@@ -725,8 +725,8 @@ public class BundleDbPersistenceManager
             for (String table : new String[] {"BUNDLE", "REFS", "BINVAL"}) {
                 String name = schemaObjectPrefix + table;
                 try {
-                    // a TRUNCATE takes a short time whatever the size of the table, and a DELETE
-                    // would block this persistence manager for as long as it runs
+                    // A TRUNCATE takes a short time whatever the size of the table. A DELETE would
+                    // block this persistence manager until it ends.
                     conHelper.exec("truncate table " + name);
                 } catch (SQLException e) {
                     throw new ItemStateException("Unable to truncate " + name, e);

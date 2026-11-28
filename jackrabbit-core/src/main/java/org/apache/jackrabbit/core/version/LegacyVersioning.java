@@ -18,7 +18,9 @@ import org.slf4j.LoggerFactory;
  * Jahia switch that turns off the JCR versioning of the repository.
  * <p>
  * Once disabled, the repository creates no version history and treats every node as checked out.
- * A save removes the versioning properties of each versionable node it writes.
+ * A save removes the versioning properties of each versionable node it writes. A workspace import
+ * keeps the <code>jcr:isCheckedOut</code> that the node type creates, until the next save of the
+ * node.
  * <p>
  * The version API behaves as follows:
  * <ul>
@@ -32,9 +34,9 @@ import org.slf4j.LoggerFactory;
  * </ul>
  * <p>
  * The switch goes one way while the repository runs. The repository records it in its version
- * storage, reads that record at startup, and resets the switch when it closes. The switch is a
- * static field, because a JVM runs one Jahia repository. A tool that opens a second repository in
- * the same JVM, such as <code>RepositoryCopier</code>, resets it when that repository closes.
+ * storage and in a file of the version file system, reads that record at startup, and resets the
+ * switch when it closes. The switch is a static field, because a JVM runs one Jahia repository.
+ * Only the repository that turned the switch off resets it.
  */
 public final class LegacyVersioning {
 

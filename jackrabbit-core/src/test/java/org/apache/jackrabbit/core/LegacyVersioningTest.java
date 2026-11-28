@@ -137,9 +137,10 @@ public class LegacyVersioningTest extends TestCase {
         } finally {
             fresh.logout();
         }
-        // the root of the version storage and the root of the activities remain
+        // jcr:system, the root of the version storage and the root of the activities remain
         IterablePersistenceManager pm = (IterablePersistenceManager) ivm.getPersistenceManager();
-        assertEquals(2, pm.getAllNodeIds(null, 0).size());
+        assertEquals(3, pm.getAllNodeIds(null, 0).size());
+        assertTrue(ivm.getPersistenceManager().exists(RepositoryImpl.SYSTEM_ROOT_NODE_ID));
 
         // the node that pointed to the removed history accepts a write, which cleans it
         node.setProperty("p", "v");

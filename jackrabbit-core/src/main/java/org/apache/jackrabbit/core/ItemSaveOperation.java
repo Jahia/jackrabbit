@@ -96,15 +96,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
          * build list of transient (i.e. new & modified) states that
          * should be persisted
          */
-        Collection<ItemState> dirty;
-        try {
-            dirty = getTransientStates(context.getItemStateManager());
-        } catch (ConcurrentModificationException e) {
-            String msg = "Concurrent modification; session is closed";
-            log.error(msg, e);
-            context.getSessionImpl().logout();
-            throw e;
-        }
+        Collection<ItemState> dirty = getTransientStatesOrLogout(context);
         if (dirty.size() == 0) {
             // no transient items, nothing to do here
             return this;
@@ -120,7 +112,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             }
             Set<ItemId> cleaned = removeVersioningProperties(context, dirty);
             if (!cleaned.isEmpty()) {
-                dirty = getTransientStates(stateMgr);
+                dirty = getTransientStatesOrLogout(context);
                 // the saved item itself may only now be transient, and this.state still contains its
                 // former state
                 if (cleaned.contains(state.getId()) && !dirtyIds.contains(state.getId())) {
@@ -318,6 +310,22 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
         }
 
         return this;
+    }
+
+    /**
+     * Calls {@link #getTransientStates(SessionItemStateManager)}, and closes the session on a
+     * concurrent modification.
+     */
+    private Collection<ItemState> getTransientStatesOrLogout(SessionContext context)
+            throws RepositoryException {
+        try {
+            return getTransientStates(context.getItemStateManager());
+        } catch (ConcurrentModificationException e) {
+            String msg = "Concurrent modification; session is closed";
+            log.error(msg, e);
+            context.getSessionImpl().logout();
+            throw e;
+        }
     }
 
     /**
@@ -897,6 +905,16 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
         SessionItemStateManager stateMgr = context.getItemStateManager();
         Set<ItemId> cleaned = new HashSet<ItemId>();
         for (NodeId id : nodeIds) {
+            NodeState nodeState;
+            try {
+                nodeState = (NodeState) stateMgr.getItemState(id);
+            } catch (ItemStateException e) {
+                throw new RepositoryException("Unable to read the state of " + id, e);
+            }
+            if (!hasVersioningPropertyName(nodeState)) {
+                // the common case: nothing to remove, so no node to instantiate
+                continue;
+            }
             NodeImpl node = (NodeImpl) itemMgr.getItem(id, false);
             if (!node.isNodeType(NameConstants.MIX_SIMPLE_VERSIONABLE)) {
                 // a node that is not versionable has no versioning property
@@ -926,6 +944,15 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             }
         }
         return cleaned;
+    }
+
+    private static boolean hasVersioningPropertyName(NodeState nodeState) {
+        for (Name name : LegacyVersioning.NODE_PROPERTIES) {
+            if (nodeState.hasPropertyName(name)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

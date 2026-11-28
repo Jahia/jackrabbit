@@ -455,13 +455,6 @@ public class SharedItemStateManager
 
     //-------------------------------------------------< misc. public methods >
     /**
-     * Evicts every item state from the cache of this manager.
-     */
-    public void evictAllItemStates() {
-        cache.evictAll();
-    }
-
-    /**
      * Runs a change of the persistence manager under the write lock of this manager, then evicts
      * every item state from its cache. No reader can cache a state that the change removed.
      *
