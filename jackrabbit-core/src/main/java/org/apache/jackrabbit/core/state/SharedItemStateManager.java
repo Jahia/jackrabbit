@@ -32,6 +32,7 @@ import org.apache.jackrabbit.core.observation.EventStateCollectionFactory;
 import org.apache.jackrabbit.core.persistence.CachingPersistenceManager;
 import org.apache.jackrabbit.core.persistence.PersistenceManager;
 import org.apache.jackrabbit.core.value.InternalValue;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.core.virtual.VirtualItemStateProvider;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.QNodeDefinition;
@@ -1020,6 +1021,14 @@ public class SharedItemStateManager
             }
         }
 
+        /**
+         * Returns true for a versioning property of a node once the JCR versioning is disabled. Its
+         * target is a version, which no caller reads any more, so the save keeps no reference to it.
+         */
+        private boolean isLegacyVersioningReference(PropertyId id) {
+            return LegacyVersioning.isDisabled() && LegacyVersioning.NODE_PROPERTIES.contains(id.getName());
+        }
+
         private void addReferences(PropertyState property) throws ItemStateException {
             if (property.getType() == PropertyType.REFERENCE) {
                 InternalValue[] values = property.getValues();
@@ -1031,6 +1040,9 @@ public class SharedItemStateManager
 
         private void addReference(PropertyId id, NodeId target)
                 throws ItemStateException {
+            if (isLegacyVersioningReference(id)) {
+                return;
+            }
             if (virtualProvider == null
                     || !virtualProvider.hasNodeReferences(target)) {
                 // get or create the references instance
@@ -1065,6 +1077,9 @@ public class SharedItemStateManager
 
         private void removeReference(PropertyId id, NodeId target)
                 throws ItemStateException {
+            if (isLegacyVersioningReference(id)) {
+                return;
+            }
             if (virtualProvider == null
                     || !virtualProvider.hasNodeReferences(target)) {
                 // either get node references from change log or load from

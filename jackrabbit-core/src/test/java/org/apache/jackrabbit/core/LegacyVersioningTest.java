@@ -19,6 +19,10 @@ import junit.framework.TestCase;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.jackrabbit.core.config.RepositoryConfig;
+import org.apache.jackrabbit.spi.commons.name.NameConstants;
+import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
+import org.apache.jackrabbit.core.id.PropertyId;
+import org.apache.jackrabbit.core.id.NodeId;
 import org.apache.jackrabbit.core.persistence.IterablePersistenceManager;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
 import org.apache.jackrabbit.core.version.LegacyVersioning;
@@ -377,6 +381,25 @@ public class LegacyVersioningTest extends TestCase {
         assertRefused("activity merge", new Call() { public void run() throws Exception { vm.merge(activity); } });
         assertRefused("removeVersionLabel", new Call() { public void run() throws Exception { history.removeVersionLabel("label"); } });
         assertRefused("removeVersionHistory", new Call() { public void run() throws Exception { ((VersionHistoryImpl) history).removeVersionHistory(); } });
+    }
+
+    public void testCleanupKeepsNoReferenceToVersions() throws Exception {
+        Node node = addVersionableNode("a");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        vm.checkin(node.getPath());
+        vm.checkout(node.getPath());
+        NodeId versionId = NodeId.valueOf(vm.getBaseVersion(node.getPath()).getIdentifier());
+        PropertyId baseVersion = new PropertyId(((NodeImpl) node).getNodeId(), NameConstants.JCR_BASEVERSION);
+        BundleDbPersistenceManager pm = (BundleDbPersistenceManager) versionManager().getPersistenceManager();
+        assertTrue(pm.loadReferencesTo(versionId).getReferences().contains(baseVersion));
+
+        versionManager().disableVersioning();
+
+        // the save removes jcr:baseVersion, and leaves the references of the version untouched
+        node.setProperty("p", "v");
+        session.save();
+        assertNoVersioningProperty(node);
+        assertTrue(pm.loadReferencesTo(versionId).getReferences().contains(baseVersion));
     }
 
     private interface Call {
