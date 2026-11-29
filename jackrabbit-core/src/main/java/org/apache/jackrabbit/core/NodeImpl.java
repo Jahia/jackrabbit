@@ -542,8 +542,13 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
         thisState.addChildNodeEntry(name, nodeState.getNodeId());
 
         // add 'auto-create' properties defined in node type
+        boolean versioningDisabled = LegacyVersioning.isDisabled();
         for (PropertyDefinition aPda : nodeType.getAutoCreatedPropertyDefinitions()) {
             PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
+            if (versioningDisabled && LegacyVersioning.isVersioningProperty(pd.unwrap())) {
+                // the save would remove it again
+                continue;
+            }
             node.createChildProperty(pd.unwrap().getName(), pd.getRequiredType(), pd);
         }
 

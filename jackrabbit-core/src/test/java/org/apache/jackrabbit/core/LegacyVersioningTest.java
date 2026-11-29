@@ -71,6 +71,21 @@ public class LegacyVersioningTest extends TestCase {
         assertFalse(session.getNode("/jcr:system/jcr:versionStorage").hasNodes());
     }
 
+    public void testNewNodeGetsNoVersioningPropertyBeforeTheSave() throws Exception {
+        versionManager().disableVersioning();
+
+        Node mixin = session.getRootNode().addNode("mixin");
+        mixin.addMixin("mix:versionable");
+        Node created = session.getRootNode().addNode("created", "nt:folder");
+        created.addMixin("mix:simpleVersionable");
+
+        assertFalse(mixin.hasProperty("jcr:isCheckedOut"));
+        assertFalse(created.hasProperty("jcr:isCheckedOut"));
+        assertTrue(mixin.isCheckedOut());
+        session.save();
+        assertNoVersioningProperty(mixin);
+    }
+
     public void testCheckedInNodeAcceptsWrite() throws Exception {
         Node node = addVersionableNode("a");
         node.setProperty("p", "v1");

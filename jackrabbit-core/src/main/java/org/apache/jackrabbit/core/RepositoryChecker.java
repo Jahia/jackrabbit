@@ -45,6 +45,7 @@ import org.apache.jackrabbit.core.version.InternalVersion;
 import org.apache.jackrabbit.core.version.InternalVersionHistory;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
 import org.apache.jackrabbit.core.version.VersionHistoryInfo;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.NameFactory;
 import org.apache.jackrabbit.spi.commons.name.NameFactoryImpl;
@@ -172,6 +173,10 @@ class RepositoryChecker {
     }
 
     private void checkVersionHistory(NodeState node) {
+        if (LegacyVersioning.isDisabled()) {
+            // the version storage is empty, and a node keeps its mix:versionable
+            return;
+        }
 
         String message = null;
         NodeId nid = node.getNodeId();

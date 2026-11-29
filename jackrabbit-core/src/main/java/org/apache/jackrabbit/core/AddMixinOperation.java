@@ -40,6 +40,7 @@ import org.apache.jackrabbit.core.security.authorization.Permission;
 import org.apache.jackrabbit.core.session.SessionContext;
 import org.apache.jackrabbit.core.session.SessionWriteOperation;
 import org.apache.jackrabbit.core.state.NodeState;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.commons.nodetype.NodeDefinitionImpl;
 import org.apache.jackrabbit.spi.commons.nodetype.PropertyDefinitionImpl;
@@ -127,8 +128,13 @@ class AddMixinOperation implements SessionWriteOperation<Object> {
             node.setMixinTypesProperty(mixins);
 
             // add 'auto-create' properties defined in mixin type
+            boolean versioningDisabled = LegacyVersioning.isDisabled();
             for (PropertyDefinition aPda : mixin.getAutoCreatedPropertyDefinitions()) {
                 PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
+                if (versioningDisabled && LegacyVersioning.isVersioningProperty(pd.unwrap())) {
+                    // the save would remove it again
+                    continue;
+                }
                 // make sure that the property is not already defined
                 // by primary type or existing mixin's
                 NodeTypeImpl declaringNT =
