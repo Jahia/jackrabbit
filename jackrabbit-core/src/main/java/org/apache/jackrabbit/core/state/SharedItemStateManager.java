@@ -1022,12 +1022,16 @@ public class SharedItemStateManager
         }
 
         /**
-         * Returns true for a property that points to the version storage once the JCR versioning is
-         * disabled. No caller reads the references of a version any more, so the save keeps none for
-         * this property. The rows that exist stay until the removal of the version storage.
+         * Returns true for a versioning property that points to the version storage once the JCR
+         * versioning is disabled. No caller reads the references of a version any more, so the save
+         * keeps none for this property. The rows that exist stay until the removal of the version
+         * storage. A property of the same name whose target is an item of this workspace keeps its
+         * references.
          */
-        private boolean isLegacyVersioningReference(PropertyId id) {
-            return LegacyVersioning.isDisabled() && LegacyVersioning.VERSION_STORAGE_REFERENCES.contains(id.getName());
+        private boolean isLegacyVersioningReference(PropertyId id, NodeId target) {
+            return LegacyVersioning.isDisabled()
+                    && LegacyVersioning.VERSION_STORAGE_REFERENCES.contains(id.getName())
+                    && !local.has(target) && !hasNonVirtualItemState(target);
         }
 
         private void addReferences(PropertyState property) throws ItemStateException {
@@ -1041,7 +1045,7 @@ public class SharedItemStateManager
 
         private void addReference(PropertyId id, NodeId target)
                 throws ItemStateException {
-            if (isLegacyVersioningReference(id)) {
+            if (isLegacyVersioningReference(id, target)) {
                 return;
             }
             if (virtualProvider == null
@@ -1078,7 +1082,7 @@ public class SharedItemStateManager
 
         private void removeReference(PropertyId id, NodeId target)
                 throws ItemStateException {
-            if (isLegacyVersioningReference(id)) {
+            if (isLegacyVersioningReference(id, target)) {
                 return;
             }
             if (virtualProvider == null

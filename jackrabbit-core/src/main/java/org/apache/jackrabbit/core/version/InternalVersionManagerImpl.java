@@ -327,18 +327,29 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         }
         final BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
         VersioningLock.WriteLock lock = acquireWriteLock();
-        boolean systemExists;
         try {
-            systemExists = pMgr.exists(systemId);
-        } catch (ItemStateException e) {
-            throw new RepositoryException("Unable to read jcr:system in the version storage", e);
+            boolean systemExists;
+            try {
+                systemExists = pMgr.exists(systemId);
+            } catch (ItemStateException e) {
+                throw new RepositoryException("Unable to read jcr:system in the version storage", e);
+            }
+            if (!systemExists) {
+                // a former removal failed after the TRUNCATE: the startup of the repository creates
+                // jcr:system again, and the record of the switch may be lost with it
+                throw new RepositoryException("jcr:system is missing from the version storage: restart the "
+                        + "repository, disable the versioning again, then remove the versions again");
+            }
+            removeAllContentLocked(bundlePm);
+        } finally {
+            lock.release();
         }
-        if (!systemExists) {
-            // a former removal failed after the TRUNCATE: the startup of the repository creates
-            // jcr:system again with its child entries
-            throw new RepositoryException("jcr:system is missing from the version storage: restart the "
-                    + "repository, then remove the versions again");
-        }
+    }
+
+    /**
+     * Removes every version under the write lock of the versioning, which the caller holds.
+     */
+    private void removeAllContentLocked(final BundleDbPersistenceManager bundlePm) throws RepositoryException {
         boolean done = false;
         RepositoryException failure = null;
         try {
@@ -393,8 +404,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                 } else {
                     log.warn("Unable to reload the version storage after a failed removal", e);
                 }
-            } finally {
-                lock.release();
             }
         }
     }

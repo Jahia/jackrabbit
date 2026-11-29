@@ -98,6 +98,11 @@ class RepositoryChecker {
     public void check(NodeId id, boolean recurse, boolean fixImmediately)
             throws RepositoryException {
 
+        if (LegacyVersioning.isDisabled()) {
+            // the checker repairs version histories only, and a node keeps its mix:versionable
+            log.info("RepositoryChecker skipped: the JCR versioning is disabled");
+            return;
+        }
         log.info("Starting RepositoryChecker");
 
         startTime = System.currentTimeMillis();
@@ -173,10 +178,6 @@ class RepositoryChecker {
     }
 
     private void checkVersionHistory(NodeState node) {
-        if (LegacyVersioning.isDisabled()) {
-            // the version storage is empty, and a node keeps its mix:versionable
-            return;
-        }
 
         String message = null;
         NodeId nid = node.getNodeId();

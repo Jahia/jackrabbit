@@ -5,6 +5,9 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 
+import javax.jcr.nodetype.NodeTypeTemplate;
+import javax.jcr.nodetype.NodeTypeManager;
+import javax.jcr.ReferentialIntegrityException;
 import javax.jcr.ImportUUIDBehavior;
 import javax.jcr.Node;
 import javax.jcr.PathNotFoundException;
@@ -179,23 +182,49 @@ public class LegacyVersioningTest extends TestCase {
     }
 
     public void testResidualReferenceKeepsItsIntegrity() throws Exception {
-        Node target = session.getRootNode().addNode("target", "nt:unstructured");
-        target.addMixin("mix:referenceable");
+        session.getRootNode().addNode("target", "nt:unstructured").addMixin("mix:referenceable");
         session.save();
 
         versionManager().disableVersioning();
 
         // a REFERENCE that shares its name with a versioning property, on a node that is not versionable
-        Node data = session.getRootNode().addNode("data", "nt:unstructured");
-        data.setProperty("jcr:configuration", target);
-        session.save();
-        target.remove();
-        try {
+        for (String name : new String[] {"jcr:configuration", "jcr:activity"}) {
+            Node data = session.getRootNode().addNode("data", "nt:unstructured");
+            data.setProperty(name, session.getNode("/target"));
             session.save();
-            fail("the referenced node must not be removable");
-        } catch (javax.jcr.ReferentialIntegrityException expected) {
-            session.refresh(false);
+            session.getNode("/target").remove();
+            try {
+                session.save();
+                fail("the node that " + name + " references must not be removable");
+            } catch (ReferentialIntegrityException expected) {
+                session.refresh(false);
+            }
+            session.getNode("/data").remove();
+            session.save();
         }
+    }
+
+    public void testNewNodeOfAVersionableTypeGetsNoVersioningProperty() throws Exception {
+        session.getWorkspace().getNamespaceRegistry().registerNamespace("lvt", "http://www.jahia.org/test/lvt");
+        NodeTypeManager ntm = session.getWorkspace().getNodeTypeManager();
+        NodeTypeTemplate type = ntm.createNodeTypeTemplate();
+        type.setName("lvt:versionable");
+        type.setDeclaredSuperTypeNames(new String[] {"nt:unstructured", "mix:versionable"});
+        ntm.registerNodeType(type, false);
+        versionManager().disableVersioning();
+
+        Node created = session.getRootNode().addNode("created", "lvt:versionable");
+        Node mixins = session.getRootNode().addNode("mixins", "nt:unstructured");
+        // setMixins needs a stored node that has a mixin already
+        mixins.addMixin("mix:referenceable");
+        session.save();
+        ((NodeImpl) mixins).setMixins(new String[] {"mix:referenceable", "mix:versionable"});
+
+        assertFalse(created.hasProperty("jcr:isCheckedOut"));
+        assertFalse(mixins.hasProperty("jcr:isCheckedOut"));
+        session.save();
+        assertNoVersioningProperty(created);
+        assertNoVersioningProperty(mixins);
     }
 
     public void testRemoveAllVersionsNeedsTheSwitch() throws Exception {
@@ -265,7 +294,8 @@ public class LegacyVersioningTest extends TestCase {
                 ImportUUIDBehavior.IMPORT_UUID_CREATE_NEW);
 
         Node imported = session.getNode("/imported");
-        // the node type creates jcr:isCheckedOut, and the next save of the node removes it
+        // the import creates no versioning property
+        assertFalse(imported.hasProperty("jcr:isCheckedOut"));
         assertFalse(imported.hasProperty("jcr:versionHistory"));
         assertFalse(imported.hasProperty("jcr:baseVersion"));
         assertFalse(imported.hasProperty("jcr:predecessors"));

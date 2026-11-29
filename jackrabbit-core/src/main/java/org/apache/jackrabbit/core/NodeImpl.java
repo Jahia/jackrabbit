@@ -3440,7 +3440,9 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                 if (def.definesNode()) {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
-                } else {
+                } else if (!LegacyVersioning.isDisabled()
+                        || !LegacyVersioning.isVersioningProperty((QPropertyDefinition) def)) {
+                    // once the versioning is disabled, the save would remove a versioning property again
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
                 }
@@ -3900,7 +3902,9 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                 if (def.definesNode()) {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
-                } else {
+                } else if (!LegacyVersioning.isDisabled()
+                        || !LegacyVersioning.isVersioningProperty((QPropertyDefinition) def)) {
+                    // once the versioning is disabled, the save would remove a versioning property again
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
                 }
