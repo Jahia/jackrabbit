@@ -103,6 +103,17 @@ public final class LegacyVersioning {
     }
 
     /**
+     * Returns true when a node must not get the given automatically created property: the
+     * versioning is disabled, and the property is a versioning property.
+     *
+     * @param def the definition of the property
+     * @return true to skip the property
+     */
+    public static boolean skipsAutoCreated(QPropertyDefinition def) {
+        return disabled && isVersioningProperty(def);
+    }
+
+    /**
      * Turns the versioning on again, when the repository closes. The next repository reads the
      * record of its own version storage at startup.
      */

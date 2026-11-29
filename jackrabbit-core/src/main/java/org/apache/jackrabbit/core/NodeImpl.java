@@ -542,10 +542,9 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
         thisState.addChildNodeEntry(name, nodeState.getNodeId());
 
         // add 'auto-create' properties defined in node type
-        boolean versioningDisabled = LegacyVersioning.isDisabled();
         for (PropertyDefinition aPda : nodeType.getAutoCreatedPropertyDefinitions()) {
             PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
-            if (versioningDisabled && LegacyVersioning.isVersioningProperty(pd.unwrap())) {
+            if (LegacyVersioning.skipsAutoCreated(pd.unwrap())) {
                 // the save would remove it again
                 continue;
             }
@@ -3440,8 +3439,7 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                 if (def.definesNode()) {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
-                } else if (!LegacyVersioning.isDisabled()
-                        || !LegacyVersioning.isVersioningProperty((QPropertyDefinition) def)) {
+                } else if (!LegacyVersioning.skipsAutoCreated((QPropertyDefinition) def)) {
                     // once the versioning is disabled, the save would remove a versioning property again
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
@@ -3902,8 +3900,7 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                 if (def.definesNode()) {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
-                } else if (!LegacyVersioning.isDisabled()
-                        || !LegacyVersioning.isVersioningProperty((QPropertyDefinition) def)) {
+                } else if (!LegacyVersioning.skipsAutoCreated((QPropertyDefinition) def)) {
                     // once the versioning is disabled, the save would remove a versioning property again
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);

@@ -335,8 +335,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                 throw new RepositoryException("Unable to read jcr:system in the version storage", e);
             }
             if (!systemExists) {
-                // a former removal failed after the TRUNCATE: the startup of the repository creates
-                // jcr:system again, and the record of the switch may be lost with it
+                // a former removal failed after the TRUNCATE. The startup creates jcr:system again, and
+                // the root of the version storage loses the record when storeMarker failed too.
                 throw new RepositoryException("jcr:system is missing from the version storage: restart the "
                         + "repository, disable the versioning again, then remove the versions again");
             }
@@ -394,7 +394,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         } finally {
             try {
                 reloadAfterChange();
-            } catch (RepositoryException e) {
+            } catch (RepositoryException | RuntimeException e) {
                 if (done) {
                     throw e;
                 }

@@ -128,10 +128,9 @@ class AddMixinOperation implements SessionWriteOperation<Object> {
             node.setMixinTypesProperty(mixins);
 
             // add 'auto-create' properties defined in mixin type
-            boolean versioningDisabled = LegacyVersioning.isDisabled();
             for (PropertyDefinition aPda : mixin.getAutoCreatedPropertyDefinitions()) {
                 PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
-                if (versioningDisabled && LegacyVersioning.isVersioningProperty(pd.unwrap())) {
+                if (LegacyVersioning.skipsAutoCreated(pd.unwrap())) {
                     // the save would remove it again
                     continue;
                 }

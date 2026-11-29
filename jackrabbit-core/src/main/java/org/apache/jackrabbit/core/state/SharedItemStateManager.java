@@ -1025,13 +1025,22 @@ public class SharedItemStateManager
          * Returns true for a versioning property that points to the version storage once the JCR
          * versioning is disabled. No caller reads the references of a version any more, so the save
          * keeps none for this property. The rows that exist stay until the removal of the version
-         * storage. A property of the same name whose target is an item of this workspace keeps its
-         * references.
+         * storage. Only a target that the version storage holds counts, so a property of the same
+         * name that points to the workspace, or to no item, keeps the references and their checks.
          */
         private boolean isLegacyVersioningReference(PropertyId id, NodeId target) {
             return LegacyVersioning.isDisabled()
                     && LegacyVersioning.VERSION_STORAGE_REFERENCES.contains(id.getName())
-                    && !local.has(target) && !hasNonVirtualItemState(target);
+                    && isVirtualItem(target);
+        }
+
+        private boolean isVirtualItem(NodeId target) {
+            for (VirtualItemStateProvider provider : virtualProviders) {
+                if (provider.hasItemState(target)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void addReferences(PropertyState property) throws ItemStateException {

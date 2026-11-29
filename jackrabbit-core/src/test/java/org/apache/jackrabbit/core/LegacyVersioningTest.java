@@ -5,6 +5,9 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 
+import java.util.UUID;
+import javax.jcr.PropertyType;
+import javax.jcr.Value;
 import javax.jcr.nodetype.NodeTypeTemplate;
 import javax.jcr.nodetype.NodeTypeManager;
 import javax.jcr.ReferentialIntegrityException;
@@ -202,6 +205,27 @@ public class LegacyVersioningTest extends TestCase {
             session.getNode("/data").remove();
             session.save();
         }
+
+        // the target and its REFERENCE in one save, and a REFERENCE to no item
+        Node created = session.getRootNode().addNode("created", "nt:unstructured");
+        created.addMixin("mix:referenceable");
+        session.getRootNode().addNode("data", "nt:unstructured").setProperty("jcr:activity", created);
+        session.save();
+        session.getNode("/created").remove();
+        try {
+            session.save();
+            fail("the node that jcr:activity references in the same save must not be removable");
+        } catch (ReferentialIntegrityException expected) {
+            session.refresh(false);
+        }
+        session.getNode("/data").setProperty("jcr:predecessors", new Value[] {session.getValueFactory()
+                .createValue(UUID.randomUUID().toString(), PropertyType.REFERENCE)});
+        try {
+            session.save();
+            fail("a REFERENCE to no item must be refused");
+        } catch (ReferentialIntegrityException expected) {
+            session.refresh(false);
+        }
     }
 
     public void testNewNodeOfAVersionableTypeGetsNoVersioningProperty() throws Exception {
@@ -214,11 +238,14 @@ public class LegacyVersioningTest extends TestCase {
         versionManager().disableVersioning();
 
         Node created = session.getRootNode().addNode("created", "lvt:versionable");
+        Node retyped = session.getRootNode().addNode("retyped", "nt:unstructured");
         Node mixins = session.getRootNode().addNode("mixins", "nt:unstructured");
         // setMixins needs a stored node that has a mixin already
         mixins.addMixin("mix:referenceable");
         session.save();
         ((NodeImpl) mixins).setMixins(new String[] {"mix:referenceable", "mix:versionable"});
+        retyped.setPrimaryType("lvt:versionable");
+        assertFalse(retyped.hasProperty("jcr:isCheckedOut"));
 
         assertFalse(created.hasProperty("jcr:isCheckedOut"));
         assertFalse(mixins.hasProperty("jcr:isCheckedOut"));
