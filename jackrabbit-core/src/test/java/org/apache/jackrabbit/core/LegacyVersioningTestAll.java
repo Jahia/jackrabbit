@@ -4,9 +4,9 @@ import junit.framework.Test;
 import junit.framework.TestSuite;
 
 /**
- * Runs {@link LegacyVersioningTest} in a sequential suite of its own. The switch of the JCR
+ * Runs {@link LegacyVersioningTest} in a sequential suite of its own. The state of the JCR
  * versioning is global to the JVM, and the concurrent suite of {@link TestAll} would run the other
- * versioning tests while the switch is off.
+ * versioning tests while the writes are off.
  */
 public class LegacyVersioningTestAll {
 

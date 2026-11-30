@@ -23,6 +23,7 @@ import static org.apache.jackrabbit.core.ItemValidator.CHECK_PENDING_CHANGES_ON_
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -94,8 +95,25 @@ public class VersionManagerImpl extends VersionManagerImplConfig
 
     private <T> T perform(SessionOperation<T> operation)
             throws RepositoryException {
-        LegacyVersioning.check(operation.toString());
         return context.getSessionState().perform(operation);
+    }
+
+    /**
+     * Returns the base version of the node, as a check-in of a node that is checked in already
+     * does. Returns null when the node has no base version, or when the version storage keeps it no
+     * longer.
+     */
+    private Version baseVersionOrNull(String absPath) throws RepositoryException {
+        NodeImpl node = (NodeImpl) session.getNode(absPath);
+        if (LegacyVersioning.isRemoved() || !node.getNodeState().hasPropertyName(NameConstants.JCR_BASEVERSION)) {
+            return null;
+        }
+        try {
+            return getBaseVersion(absPath);
+        } catch (RepositoryException e) {
+            log.debug("No base version for {}", absPath, e);
+            return null;
+        }
     }
 
     /** Wrapper around {@link #checkin(String, Calendar)}. */
@@ -114,6 +132,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     public Version checkin(final String absPath, final Calendar created)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("checkin")) {
+            return baseVersionOrNull(absPath);
+        }
         return perform(new SessionWriteOperation<Version> () {
             public Version perform(SessionContext context)
                     throws RepositoryException {
@@ -134,9 +155,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      * {@inheritDoc}
      */
     public void checkout(final String absPath) throws RepositoryException {
-        if (LegacyVersioning.isDisabled()) {
-            // with the versioning disabled, every node is checked out already: the call only
-            // resolves the path, so a missing node still throws PathNotFoundException
+        if (LegacyVersioning.skipsWrite("checkout")) {
+            // every node is checked out already: the call only resolves the path, so a missing
+            // node still throws PathNotFoundException
             session.getNode(absPath);
             return;
         }
@@ -159,6 +180,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      * {@inheritDoc}
      */
     public Version checkpoint(final String absPath) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("checkpoint")) {
+            return baseVersionOrNull(absPath);
+        }
         return perform(new SessionWriteOperation<Version> () {
             public Version perform(SessionContext context)
                     throws RepositoryException {
@@ -230,6 +254,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     public void restore(final Version[] versions, final boolean removeExisting)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("restore")) {
+            return;
+        }
         perform(new SessionWriteOperation<Object> () {
             public Object perform(SessionContext context)
                     throws RepositoryException {
@@ -279,6 +306,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
     public void restore(
             final String absPath, final String versionName,
             final boolean removeExisting) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("restore")) {
+            return;
+        }
         perform(new SessionWriteOperation<Object> () {
             public Object perform(SessionContext context)
                     throws RepositoryException {
@@ -303,6 +333,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
     public void restore(
             final String absPath, final Version version, final boolean removeExisting)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("restore")) {
+            return;
+        }
         perform(new SessionWriteOperation<Object> () {
             public Object perform(SessionContext context)
                     throws RepositoryException {
@@ -353,7 +386,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     protected void restore(NodeImpl node, Version version, boolean removeExisting)
             throws RepositoryException {
-        LegacyVersioning.check("restore");
+        if (LegacyVersioning.skipsWrite("restore")) {
+            return;
+        }
         NodeStateEx state = getNodeState(
                 node.getPath(),
                 CHECK_PENDING_CHANGES | CHECK_LOCK | CHECK_HOLD,
@@ -368,6 +403,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
     public void restoreByLabel(
             final String absPath, final String versionLabel,
             final boolean removeExisting) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("restoreByLabel")) {
+            return;
+        }
         perform(new SessionWriteOperation<Object> () {
             public Object perform(SessionContext context)
                     throws RepositoryException {
@@ -397,7 +435,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     public void update(NodeImpl node, String srcWorkspaceName)
             throws RepositoryException {
-        LegacyVersioning.check("update");
+        if (LegacyVersioning.skipsWrite("update")) {
+            return;
+        }
         NodeStateEx state = getNodeState(node,
                 ItemValidator.CHECK_PENDING_CHANGES,
                 Permission.VERSION_MNGMT);
@@ -418,6 +458,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
             final String absPath, final String srcWorkspaceName,
             final boolean bestEffort, final boolean isShallow)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("merge")) {
+            return new LazyItemIterator(context, Collections.<ItemId>emptyList());
+        }
         return perform(new SessionWriteOperation<NodeIterator> () {
             public NodeIterator perform(SessionContext context)
                     throws RepositoryException {
@@ -489,7 +532,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     public void doneMerge(String absPath, Version version)
             throws RepositoryException {
-        LegacyVersioning.check("doneMerge");
+        if (LegacyVersioning.skipsWrite("doneMerge")) {
+            return;
+        }
         NodeStateEx state = getNodeState(absPath,
                 ItemValidator.CHECK_LOCK | ItemValidator.CHECK_PENDING_CHANGES_ON_NODE | ItemValidator.CHECK_HOLD,
                 Permission.VERSION_MNGMT);
@@ -501,7 +546,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     public void cancelMerge(String absPath, Version version)
             throws RepositoryException {
-        LegacyVersioning.check("cancelMerge");
+        if (LegacyVersioning.skipsWrite("cancelMerge")) {
+            return;
+        }
         NodeStateEx state = getNodeState(absPath,
                 ItemValidator.CHECK_LOCK | ItemValidator.CHECK_PENDING_CHANGES_ON_NODE | ItemValidator.CHECK_HOLD,
                 Permission.VERSION_MNGMT);
@@ -512,7 +559,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      * {@inheritDoc}
      */
     public Node createConfiguration(String absPath) throws RepositoryException {
-        LegacyVersioning.check("createConfiguration");
+        if (LegacyVersioning.skipsWrite("createConfiguration")) {
+            return null;
+        }
         if (session.nodeExists(absPath)) {
             NodeStateEx state = getNodeState(absPath,
                     ItemValidator.CHECK_LOCK | ItemValidator.CHECK_PENDING_CHANGES_ON_NODE | ItemValidator.CHECK_HOLD,
@@ -570,7 +619,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      * {@inheritDoc}
      */
     public Node createActivity(String title) throws RepositoryException {
-        LegacyVersioning.check("createActivity");
+        if (LegacyVersioning.skipsWrite("createActivity")) {
+            return null;
+        }
         NodeId id = vMgr.createActivity(session, title);
         return session.getNodeById(id);
     }
@@ -579,7 +630,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      * {@inheritDoc}
      */
     public void removeActivity(Node node) throws RepositoryException {
-        LegacyVersioning.check("removeActivity");
+        if (LegacyVersioning.skipsWrite("removeActivity")) {
+            return;
+        }
         NodeImpl actNode = (NodeImpl) node;
         if (!actNode.isNodeType(NameConstants.NT_ACTIVITY)) {
             String msg = "Given node is not an activity: " + actNode.safeGetJCRPath();
@@ -597,7 +650,9 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      * {@inheritDoc}
      */
     public NodeIterator merge(Node activityNode) throws RepositoryException {
-        LegacyVersioning.check("merge");
+        if (LegacyVersioning.skipsWrite("merge")) {
+            return new LazyItemIterator(context, Collections.<ItemId>emptyList());
+        }
         NodeImpl actNode = (NodeImpl) activityNode;
         if (!actNode.isNodeType(NameConstants.NT_ACTIVITY)) {
             String msg = "Given node is not an activity: " + actNode.safeGetJCRPath();

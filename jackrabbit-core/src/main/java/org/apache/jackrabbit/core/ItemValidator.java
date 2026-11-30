@@ -187,10 +187,10 @@ public class ItemValidator {
         }
         // mandatory properties
         for (QPropertyDefinition pd : entPrimaryAndMixins.getMandatoryPropDefs()) {
-            if (LegacyVersioning.isDisabled()
+            if ((LegacyVersioning.isDisabled() || LegacyVersioning.isRemoved())
                     && (NameConstants.MIX_VERSIONABLE.equals(pd.getDeclaringNodeType())
                     || NameConstants.MIX_SIMPLE_VERSIONABLE.equals(pd.getDeclaringNodeType()))) {
-                // with the versioning disabled, a node keeps no versioning property
+                // a node written with the writes off, or saved after the removal, keeps no versioning property
                 continue;
             }
             if (!nodeState.hasPropertyName(pd.getName())) {

@@ -4,44 +4,45 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
-
-import javax.jcr.UnsupportedRepositoryOperationException;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.QPropertyDefinition;
 import org.apache.jackrabbit.spi.commons.name.NameConstants;
-import org.apache.jackrabbit.spi.commons.name.NameFactoryImpl;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Jahia switch that turns off the JCR versioning of the repository.
+ * Jahia state of the JCR versioning of the repository.
  * <p>
- * Once disabled, the repository creates no version history and treats every node as checked out.
- * A save removes the versioning properties of each versionable node it writes. A new node, a new
- * mixin and a workspace import get no <code>jcr:isCheckedOut</code>, although the node type
- * creates it automatically.
- * <p>
- * The version API behaves as follows:
+ * The system property {@link #WRITES_PROPERTY} turns off every write of the JCR versioning. It is
+ * on by default, as upstream. The repository reads it when it starts. With the writes off:
  * <ul>
- * <li><code>checkout</code> resolves its path and does nothing else, and <code>isCheckedOut</code>
- * returns true.</li>
- * <li><code>setActivity</code> and <code>getActivity</code> keep working, because they only
- * change the session.</li>
- * <li>Every other call of <code>VersionManager</code> throws an
- * {@link UnsupportedRepositoryOperationException}, <code>update</code> included, on any node.</li>
- * <li>The label and removal calls of <code>VersionHistory</code> throw the same exception.</li>
+ * <li>The repository creates no version history, and treats every node as checked out. A new
+ * node, a new mixin and a workspace import get no <code>jcr:isCheckedOut</code>, although the node
+ * type creates it automatically.</li>
+ * <li>Each write of the version API does nothing and logs a warning that names the class of its
+ * caller: checkin, checkout, checkpoint, restore, update, merge, the labels, the removal of a
+ * version, the configurations and the activities.</li>
+ * <li>The reads of the version API keep working, so the versions written before stay readable.</li>
  * </ul>
  * <p>
- * The switch goes one way while the repository runs. The repository records the switch in its
- * version storage, reads that record at startup, and resets the switch when the repository
- * closes. The switch is a
- * static field, because a JVM runs one Jahia repository. Only a repository that turned the switch
- * off resets it.
+ * Once the removal of the version storage starts, the repository records it in its file system.
+ * From then on, and at each startup, the version storage counts as removed. A save then removes the
+ * versioning properties of each versionable node it writes, because their targets no longer exist.
+ * <p>
+ * The state is a set of static fields, because a JVM runs one Jahia repository. The version manager
+ * of that repository sets them when it starts, and resets them when it closes.
  */
 public final class LegacyVersioning {
 
     private static final Logger log = LoggerFactory.getLogger(LegacyVersioning.class);
+
+    /**
+     * The system property that turns the writes of the JCR versioning off, with the value
+     * <code>false</code>. Any other value, or no value, keeps them on.
+     */
+    public static final String WRITES_PROPERTY = "org.apache.jackrabbit.version.writes";
 
     /**
      * The properties that the versioning writes on a versionable node.
@@ -66,26 +67,74 @@ public final class LegacyVersioning {
             NameConstants.JCR_MERGEFAILED,
             NameConstants.JCR_ACTIVITY)));
 
-    /**
-     * The property on the root of the version storage that records the switch. The repository
-     * reads it at startup, so the switch survives a restart.
-     */
-    public static final Name MARKER = NameFactoryImpl.getInstance().create(Name.NS_REP_URI, "legacyVersioningDisabled");
-
     private static volatile boolean disabled;
+
+    private static volatile boolean removed;
+
+    /**
+     * The pairs of an operation and a caller class that logged a warning already. Later calls log
+     * at debug level, so a caller in a loop does not flood the log.
+     */
+    private static final Set<String> warned = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
     private LegacyVersioning() {
     }
 
     /**
-     * Turns the versioning off for the life of the repository. Only the version manager calls it,
-     * after it records the switch in the version storage.
+     * Reads {@link #WRITES_PROPERTY}, and takes the state of the version storage that the
+     * repository recorded. Only the version manager calls it, when the repository starts.
+     *
+     * @param storageRemoved true when the repository recorded the removal of the version storage
      */
-    static synchronized void disable() {
-        if (!disabled) {
-            disabled = true;
-            log.info("JCR versioning is disabled");
+    static synchronized void configure(boolean storageRemoved) {
+        disabled = "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
+        removed = storageRemoved;
+        if (disabled) {
+            log.info("The writes of the JCR versioning are disabled");
         }
+        if (removed) {
+            log.info("The version storage is removed");
+            if (!disabled) {
+                log.warn("The version storage is removed, but the writes of the JCR versioning are on: set "
+                        + WRITES_PROPERTY + " to false");
+            }
+        }
+    }
+
+    /**
+     * Records that the removal of the version storage started. Only the version manager calls it,
+     * after it recorded the removal in the file system of the repository.
+     */
+    static synchronized void markRemoved() {
+        removed = true;
+    }
+
+    /**
+     * Returns to the state of upstream Jackrabbit, when the repository closes.
+     */
+    static synchronized void reset() {
+        disabled = false;
+        removed = false;
+        warned.clear();
+    }
+
+    /**
+     * Returns true when the writes of the JCR versioning are off.
+     *
+     * @return true when {@link #WRITES_PROPERTY} is false
+     */
+    public static boolean isDisabled() {
+        return disabled;
+    }
+
+    /**
+     * Returns true once the removal of the version storage started, in this JVM or before a
+     * restart. The version storage then keeps no version, or fewer and fewer of them.
+     *
+     * @return true when the repository recorded the removal
+     */
+    public static boolean isRemoved() {
+        return removed;
     }
 
     /**
@@ -103,8 +152,8 @@ public final class LegacyVersioning {
     }
 
     /**
-     * Returns true when a node must not get the given automatically created property: the
-     * versioning is disabled, and the property is a versioning property.
+     * Returns true when a node must not get the given automatically created property: the writes
+     * are off, and the property is a versioning property.
      *
      * @param def the definition of the property
      * @return true to skip the property
@@ -114,27 +163,49 @@ public final class LegacyVersioning {
     }
 
     /**
-     * Turns the versioning on again, when the repository closes. The next repository reads the
-     * record of its own version storage at startup.
+     * Returns true when the writes are off, so that the caller skips the given write of the version
+     * API. It then logs a warning that names the class of the caller. A warning appears once for
+     * each pair of an operation and a caller class, and the later calls log at debug level.
+     *
+     * @param operation the name of the skipped operation, for the message
+     * @return true when the caller must skip the write
      */
-    static synchronized void reset() {
-        disabled = false;
-    }
-
-    public static boolean isDisabled() {
-        return disabled;
+    public static boolean skipsWrite(String operation) {
+        if (!disabled) {
+            return false;
+        }
+        String caller = findCaller();
+        if (warned.add(operation + '@' + caller)) {
+            log.warn("The writes of the JCR versioning are disabled: {} does nothing. Caller: {}", operation, caller);
+        } else if (log.isDebugEnabled()) {
+            log.debug("The writes of the JCR versioning are disabled: {} does nothing. Caller: {}", operation, caller);
+        }
+        return true;
     }
 
     /**
-     * Throws when the versioning is disabled.
-     *
-     * @param operation the name of the refused operation, for the message
-     * @throws UnsupportedRepositoryOperationException when the versioning is disabled
+     * Returns the first class of the stack outside Jackrabbit, the JDK and the JCR wrappers of
+     * Jahia, which only pass the call on.
      */
-    public static void check(String operation) throws UnsupportedRepositoryOperationException {
-        if (disabled) {
-            throw new UnsupportedRepositoryOperationException(
-                    "JCR versioning is disabled: " + operation + " is not supported");
+    private static String findCaller() {
+        for (StackTraceElement frame : new Throwable().getStackTrace()) {
+            String name = frame.getClassName();
+            if (!isPassThrough(name)) {
+                return name;
+            }
         }
+        return "unknown";
+    }
+
+    private static boolean isPassThrough(String className) {
+        if (className.startsWith("org.apache.jackrabbit.") || className.startsWith("java.")
+                || className.startsWith("javax.") || className.startsWith("jdk.")
+                || className.startsWith("sun.") || className.startsWith("com.sun.")) {
+            return true;
+        }
+        // the JCR wrappers of Jahia: JCRNodeWrapperImpl, JCRWorkspaceWrapper$VersionManagerWrapper,
+        // and the decorators of the nodes
+        return className.startsWith("org.jahia.services.content.decorator.")
+                || className.startsWith("org.jahia.services.content.JCR") && className.contains("Wrapper");
     }
 }

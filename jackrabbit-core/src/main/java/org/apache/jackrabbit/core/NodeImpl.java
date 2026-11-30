@@ -545,7 +545,7 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
         for (PropertyDefinition aPda : nodeType.getAutoCreatedPropertyDefinitions()) {
             PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
             if (LegacyVersioning.skipsAutoCreated(pd.unwrap())) {
-                // the save would remove it again
+                // with the writes of the versioning off, a node gets no versioning property
                 continue;
             }
             node.createChildProperty(pd.unwrap().getName(), pd.getRequiredType(), pd);
@@ -3440,7 +3440,7 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
                 } else if (!LegacyVersioning.skipsAutoCreated((QPropertyDefinition) def)) {
-                    // once the versioning is disabled, the save would remove a versioning property again
+                    // with the writes of the versioning off, a node gets no versioning property
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
                 }
@@ -3901,7 +3901,7 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
                 } else if (!LegacyVersioning.skipsAutoCreated((QPropertyDefinition) def)) {
-                    // once the versioning is disabled, the save would remove a versioning property again
+                    // with the writes of the versioning off, a node gets no versioning property
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
                 }

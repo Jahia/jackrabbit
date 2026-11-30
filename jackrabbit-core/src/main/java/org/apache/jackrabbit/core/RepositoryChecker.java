@@ -100,7 +100,7 @@ class RepositoryChecker {
 
         if (LegacyVersioning.isDisabled()) {
             // the checker repairs version histories only, and a node keeps its mix:versionable
-            log.info("RepositoryChecker skipped: the JCR versioning is disabled");
+            log.info("RepositoryChecker skipped: the writes of the JCR versioning are disabled");
             return;
         }
         log.info("Starting RepositoryChecker");

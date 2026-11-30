@@ -139,4 +139,15 @@ public class VersionItemStateManager extends SharedItemStateManager {
             changes.removeReferencesEntry(id);
         }
     }
+
+    /**
+     * Runs a change of the version storage under the write lock of this manager, then evicts every
+     * item state from its cache. Only the version manager calls it, to remove the version storage.
+     *
+     * @param change the change of the persistence manager
+     * @throws ItemStateException if the lock cannot be acquired, or if the change fails
+     */
+    void changeVersionStorage(Change change) throws ItemStateException {
+        changeAndEvictAll(change);
+    }
 }

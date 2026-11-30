@@ -1134,7 +1134,7 @@ public class BatchedItemOperations extends ItemValidator {
         // add 'auto-create' properties defined in node type
         for (QPropertyDefinition pd : ent.getAutoCreatePropDefs()) {
             if (LegacyVersioning.skipsAutoCreated(pd)) {
-                // a workspace import creates no versioning property, because no save cleans it
+                // with the writes of the versioning off, a node gets no versioning property, an imported node included
                 continue;
             }
             createPropertyState(node, pd.getName(), pd.getRequiredType(), pd);

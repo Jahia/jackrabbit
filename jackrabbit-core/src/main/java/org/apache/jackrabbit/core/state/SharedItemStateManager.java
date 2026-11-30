@@ -457,12 +457,13 @@ public class SharedItemStateManager
     //-------------------------------------------------< misc. public methods >
     /**
      * Runs a change of the persistence manager under the write lock of this manager, then evicts
-     * every item state from its cache. No reader can cache a state that the change removed.
+     * every item state from its cache. No reader can cache a state that the change removed. The
+     * change can hold the write lock for as long as it runs, so only a subclass calls it.
      *
      * @param change the change of the persistence manager
      * @throws ItemStateException if the lock cannot be acquired, or if the change fails
      */
-    public void changeAndEvictAll(Change change) throws ItemStateException {
+    protected void changeAndEvictAll(Change change) throws ItemStateException {
         ISMLocking.WriteLock lock = acquireWriteLock(null);
         try {
             change.run();
@@ -1022,8 +1023,8 @@ public class SharedItemStateManager
         }
 
         /**
-         * Returns true for a versioning property that points to the version storage once the JCR
-         * versioning is disabled. No caller reads the references of a version any more, so the save
+         * Returns true for a versioning property that points to the version storage once the writes
+         * of the JCR versioning are off. No caller changes a version any more, so the save
          * keeps none for this property. The rows that exist stay until the removal of the version
          * storage. Only a target that the version storage holds counts, so a property of the same
          * name that points to the workspace, or to no item, keeps the references and their checks.

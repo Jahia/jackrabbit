@@ -2,21 +2,23 @@ package org.apache.jackrabbit.core;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.lang.reflect.Field;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-
 import java.util.UUID;
-import javax.jcr.PropertyType;
-import javax.jcr.Value;
-import javax.jcr.nodetype.NodeTypeTemplate;
-import javax.jcr.nodetype.NodeTypeManager;
-import javax.jcr.ReferentialIntegrityException;
+
 import javax.jcr.ImportUUIDBehavior;
 import javax.jcr.Node;
 import javax.jcr.PathNotFoundException;
+import javax.jcr.PropertyType;
+import javax.jcr.ReferentialIntegrityException;
+import javax.jcr.RepositoryException;
 import javax.jcr.Session;
 import javax.jcr.SimpleCredentials;
 import javax.jcr.UnsupportedRepositoryOperationException;
+import javax.jcr.Value;
+import javax.jcr.nodetype.NodeTypeManager;
+import javax.jcr.nodetype.NodeTypeTemplate;
 import javax.jcr.version.Version;
 import javax.jcr.version.VersionHistory;
 import javax.jcr.version.VersionManager;
@@ -24,23 +26,29 @@ import javax.jcr.version.VersionManager;
 import junit.framework.TestCase;
 
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.IOUtils;
 import org.apache.jackrabbit.core.config.RepositoryConfig;
-import org.apache.jackrabbit.spi.commons.name.NameConstants;
-import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
-import org.apache.jackrabbit.core.id.PropertyId;
+import org.apache.jackrabbit.core.fs.FileSystemResource;
 import org.apache.jackrabbit.core.id.NodeId;
+import org.apache.jackrabbit.core.id.PropertyId;
 import org.apache.jackrabbit.core.persistence.IterablePersistenceManager;
+import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
+import org.apache.jackrabbit.core.state.ItemStateException;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
 import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.core.version.VersionHistoryImpl;
+import org.apache.jackrabbit.spi.commons.name.NameConstants;
 
 /**
- * Tests the Jahia switch that disables the JCR versioning, on a repository of its own. The switch
- * is global to the JVM, and the other tests of the suite share one repository.
+ * Tests the Jahia parameter that turns off the writes of the JCR versioning, and the removal of the
+ * version storage, on a repository of its own. The state is global to the JVM, and the other tests
+ * of the suite share one repository.
  */
 public class LegacyVersioningTest extends TestCase {
 
     private static final File HOME = new File("target", "LegacyVersioningTest");
+
+    private static final String RECORD = "/meta/versionStorageRemoval";
 
     private static final String[] VERSIONING_PROPERTIES = {
             "jcr:versionHistory", "jcr:baseVersion", "jcr:predecessors", "jcr:isCheckedOut",
@@ -52,7 +60,7 @@ public class LegacyVersioningTest extends TestCase {
 
     protected void setUp() throws Exception {
         super.setUp();
-        resetSwitch();
+        System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
         FileUtils.deleteDirectory(HOME);
         start();
     }
@@ -61,14 +69,30 @@ public class LegacyVersioningTest extends TestCase {
         try {
             stop();
         } finally {
-            resetSwitch();
+            System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
             FileUtils.deleteDirectory(HOME);
             super.tearDown();
         }
     }
 
+    public void testWritesFollowTheParameterAtEachStart() throws Exception {
+        assertFalse(LegacyVersioning.isDisabled());
+
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isDisabled());
+        assertFalse(LegacyVersioning.isRemoved());
+
+        // no persistent state: the next start reads the parameter again
+        stop();
+        System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
+        start();
+        assertFalse(LegacyVersioning.isDisabled());
+        Node node = addVersionableNode("a");
+        assertTrue(node.hasProperty("jcr:versionHistory"));
+    }
+
     public void testSaveCreatesNoVersionHistory() throws Exception {
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         Node node = addVersionableNode("a");
 
@@ -78,7 +102,7 @@ public class LegacyVersioningTest extends TestCase {
     }
 
     public void testNewNodeGetsNoVersioningPropertyBeforeTheSave() throws Exception {
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         Node mixin = session.getRootNode().addNode("mixin");
         mixin.addMixin("mix:versionable");
@@ -92,6 +116,100 @@ public class LegacyVersioningTest extends TestCase {
         assertNoVersioningProperty(mixin);
     }
 
+    public void testHistoriesStayReadableUntilTheRemoval() throws Exception {
+        Node node = addVersionableNode("a");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        for (int i = 0; i < 2; i++) {
+            vm.checkin(node.getPath());
+            vm.checkout(node.getPath());
+        }
+        vm.checkin(node.getPath());
+        String historyId = vm.getVersionHistory(node.getPath()).getIdentifier();
+
+        restartWithWritesOff();
+
+        // a write on the node keeps its versioning properties, so the migration reads its history
+        node = session.getNode("/a");
+        assertTrue(node.isCheckedOut());
+        node.setProperty("p", "after");
+        session.save();
+        vm = session.getWorkspace().getVersionManager();
+        VersionHistory history = vm.getVersionHistory(node.getPath());
+        assertEquals(historyId, history.getIdentifier());
+        // the root version and three versions
+        assertEquals(4, history.getAllVersions().getSize());
+        assertNotNull(vm.getBaseVersion(node.getPath()));
+        assertTrue(node.hasProperty("jcr:versionHistory"));
+        assertTrue(node.hasProperty("jcr:baseVersion"));
+    }
+
+    public void testVersionWritesDoNothing() throws Exception {
+        Node node = addVersionableNode("a");
+        node.setProperty("p", "v1");
+        session.save();
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        Version checkedIn = vm.checkin(node.getPath());
+        String versionName = checkedIn.getName();
+        String versionId = checkedIn.getIdentifier();
+        vm.checkout(node.getPath());
+        vm.getVersionHistory(node.getPath()).addVersionLabel(versionName, "label", false);
+        String activityId = vm.createActivity("activity").getIdentifier();
+        node.setProperty("p", "v2");
+        session.save();
+
+        restartWithWritesOff();
+
+        String path = "/a";
+        VersionManager off = session.getWorkspace().getVersionManager();
+        VersionHistory history = off.getVersionHistory(path);
+        Version version = history.getVersion(versionName);
+        Node current = session.getNode(path);
+        Node activityNode = session.getNodeByIdentifier(activityId);
+
+        // a check-in returns the base version, as for a node that is checked in already
+        assertEquals(versionId, off.checkin(path).getIdentifier());
+        assertEquals(versionId, off.checkpoint(path).getIdentifier());
+        off.checkout(path);
+        off.restore(path, version.getName(), true);
+        off.restore(version, true);
+        off.restoreByLabel(path, "label", true);
+        current.restore(version, true);
+        current.update("default");
+        assertFalse(off.merge(path, "default", true).hasNext());
+        off.doneMerge(path, version);
+        off.cancelMerge(path, version);
+        assertNull(off.createConfiguration(path));
+        assertNull(off.createActivity("other"));
+        off.removeActivity(activityNode);
+        assertFalse(off.merge(activityNode).hasNext());
+        history.addVersionLabel(version.getName(), "other", false);
+        history.removeVersionLabel("label");
+        history.removeVersion(version.getName());
+        ((VersionHistoryImpl) history).removeVersionHistory();
+
+        // nothing changed: the content, the history, its labels and the activity
+        Session fresh = login();
+        try {
+            assertEquals("v2", fresh.getNode(path).getProperty("p").getString());
+            VersionHistory read = fresh.getWorkspace().getVersionManager().getVersionHistory(path);
+            assertEquals(2, read.getAllVersions().getSize());
+            assertTrue(read.hasVersionLabel("label"));
+            assertFalse(read.hasVersionLabel("other"));
+            assertTrue(fresh.nodeExists(activityNode.getPath()));
+        } finally {
+            fresh.logout();
+        }
+    }
+
+    public void testCheckInOfANodeWithNoBaseVersionReturnsNull() throws Exception {
+        restartWithWritesOff();
+        Node node = addVersionableNode("a");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        assertNull(vm.checkin(node.getPath()));
+        assertNull(vm.checkpoint(node.getPath()));
+        assertTrue(node.isCheckedOut());
+    }
+
     public void testCheckedInNodeAcceptsWrite() throws Exception {
         Node node = addVersionableNode("a");
         node.setProperty("p", "v1");
@@ -99,47 +217,24 @@ public class LegacyVersioningTest extends TestCase {
         session.getWorkspace().getVersionManager().checkin(node.getPath());
         assertFalse(node.isCheckedOut());
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
+        node = session.getNode("/a");
         assertTrue(node.isCheckedOut());
-        // an edit of an existing property leaves the node state clean, and the save must still
-        // remove the versioning properties of that node
         node.setProperty("p", "v2");
         session.save();
         assertEquals("v2", node.getProperty("p").getString());
-        assertNoVersioningProperty(node);
-    }
-
-    public void testVersionApiIsRefused() throws Exception {
-        Node node = addVersionableNode("a");
-        VersionManager vm = session.getWorkspace().getVersionManager();
-
-        versionManager().disableVersioning();
-
-        try {
-            vm.checkin(node.getPath());
-            fail("checkin must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the version API refuses
-        }
-        try {
-            vm.getVersionHistory(node.getPath());
-            fail("getVersionHistory must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the version API refuses
-        }
-        // checkout does nothing, because every node counts as checked out
-        vm.checkout(node.getPath());
     }
 
     public void testCopyCarriesNoVersioningProperty() throws Exception {
         addVersionableNode("a");
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         session.getWorkspace().copy("/a", "/b");
         Node copy = session.getNode("/b");
         assertNoVersioningProperty(copy);
+        assertTrue(session.getNode("/a").hasProperty("jcr:versionHistory"));
     }
 
     public void testRemoveAllVersions() throws Exception {
@@ -151,14 +246,21 @@ public class LegacyVersioningTest extends TestCase {
         }
         assertTrue(session.getNode("/jcr:system/jcr:versionStorage").hasNodes());
 
+        restartWithWritesOff();
         InternalVersionManagerImpl ivm = versionManager();
-        ivm.disableVersioning();
+        assertFalse(ivm.isRemovalUnfinished());
         ivm.removeAllVersions();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertFalse(ivm.isRemovalUnfinished());
+        assertEquals("COMPLETED", readRecord());
 
         // a session opened before the removal keeps the item states it cached, so a new session reads
-        Session fresh = repository.login(new SimpleCredentials("admin", "admin".toCharArray()));
+        Session fresh = login();
         try {
-            assertFalse(fresh.getNode("/jcr:system/jcr:versionStorage").hasNodes());
+            Node storage = fresh.getNode("/jcr:system/jcr:versionStorage");
+            assertFalse(storage.hasNodes());
+            // the root of the version storage keeps only its primary type
+            assertEquals(1, storage.getProperties().getSize());
         } finally {
             fresh.logout();
         }
@@ -169,26 +271,91 @@ public class LegacyVersioningTest extends TestCase {
         // jcr:system keeps its child entries, the roots of the version storage among them
         assertTrue(ivm.getPersistenceManager().load(RepositoryImpl.SYSTEM_ROOT_NODE_ID)
                 .hasChildNodeEntry(RepositoryImpl.VERSION_STORAGE_NODE_ID));
-        // the record of the switch survives the removal and the next startup
-        assertTrue(ivm.getPersistenceManager().exists(
-                new PropertyId(RepositoryImpl.VERSION_STORAGE_NODE_ID, LegacyVersioning.MARKER)));
 
         // the node that pointed to the removed history accepts a write, which cleans it
+        node = session.getNode("/a");
         node.setProperty("p", "v");
         session.save();
         assertNoVersioningProperty(node);
 
-        stop();
-        resetSwitch();
-        start();
-        assertTrue(LegacyVersioning.isDisabled());
+        // the record survives a restart
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertFalse(versionManager().isRemovalUnfinished());
+    }
+
+    public void testUnfinishedRemovalEndsWithANewCall() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        // a removal that stopped half way left its record
+        writeRecord("STARTED");
+
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertTrue(versionManager().isRemovalUnfinished());
+
+        versionManager().removeAllVersions();
+        assertFalse(versionManager().isRemovalUnfinished());
+        assertEquals("COMPLETED", readRecord());
+        Session fresh = login();
+        try {
+            assertFalse(fresh.getNode("/jcr:system/jcr:versionStorage").hasNodes());
+        } finally {
+            fresh.logout();
+        }
+    }
+
+    public void testRemoveAllVersionsNeedsTheWritesOff() throws Exception {
+        try {
+            versionManager().removeAllVersions();
+            fail("the removal must be refused while the writes are on");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the writes are on
+        }
+        assertNull(readRecord());
+        assertFalse(LegacyVersioning.isRemoved());
+    }
+
+    public void testRemovalRefusesAWorkspaceThatSharesTheTables() throws Exception {
+        // the default configuration gives this workspace the prefix of the version storage
+        session.getWorkspace().createWorkspace("version");
+        addVersionableNode("a");
+
+        restartWithWritesOff();
+        try {
+            versionManager().removeAllVersions();
+            fail("the removal must be refused when a workspace uses the prefix of the version storage");
+        } catch (RepositoryException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("version"));
+        }
+        assertNull(readRecord());
+        assertFalse(LegacyVersioning.isRemoved());
+        assertTrue(session.getNode("/jcr:system/jcr:versionStorage").hasNodes());
+    }
+
+    public void testRemoveAllContentRefusesTheTablesOfAWorkspace() throws Exception {
+        addVersionableNode("a");
+        BundleDbPersistenceManager workspacePm =
+                (BundleDbPersistenceManager) repository.context.getWorkspaceInfo("default").getPersistenceManager();
+        try {
+            workspacePm.removeAllContent();
+            fail("the TRUNCATE must be refused on the tables of a workspace");
+        } catch (ItemStateException expected) {
+            // the tables hold the root node of the workspace
+        }
+        Session fresh = login();
+        try {
+            assertTrue(fresh.nodeExists("/a"));
+        } finally {
+            fresh.logout();
+        }
     }
 
     public void testResidualReferenceKeepsItsIntegrity() throws Exception {
         session.getRootNode().addNode("target", "nt:unstructured").addMixin("mix:referenceable");
         session.save();
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         // a REFERENCE that shares its name with a versioning property, on a node that is not versionable
         for (String name : new String[] {"jcr:configuration", "jcr:activity"}) {
@@ -235,7 +402,7 @@ public class LegacyVersioningTest extends TestCase {
         type.setName("lvt:versionable");
         type.setDeclaredSuperTypeNames(new String[] {"nt:unstructured", "mix:versionable"});
         ntm.registerNodeType(type, false);
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         Node created = session.getRootNode().addNode("created", "lvt:versionable");
         Node retyped = session.getRootNode().addNode("retyped", "nt:unstructured");
@@ -254,37 +421,16 @@ public class LegacyVersioningTest extends TestCase {
         assertNoVersioningProperty(mixins);
     }
 
-    public void testRemoveAllVersionsNeedsTheSwitch() throws Exception {
-        try {
-            versionManager().removeAllVersions();
-            fail("the removal must be refused while the versioning is enabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the switch is still on
-        }
-    }
-
-    public void testSwitchSurvivesARestart() throws Exception {
-        versionManager().disableVersioning();
-        assertTrue(LegacyVersioning.isDisabled());
-
-        stop();
-        resetSwitch();
-        assertFalse(LegacyVersioning.isDisabled());
-        start();
-
-        assertTrue(LegacyVersioning.isDisabled());
-        Node node = addVersionableNode("a");
-        assertNoVersioningProperty(node);
-    }
-
-    public void testNodeSaveCleansTheNode() throws Exception {
+    public void testNodeSaveCleansTheNodeAfterTheRemoval() throws Exception {
         Node node = addVersionableNode("a");
         node.setProperty("p", "v1");
         session.save();
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
 
         // an edit of an existing property, saved through the node itself
+        node = session.getNode("/a");
         node.setProperty("p", "v2");
         node.save();
         assertFalse(session.hasPendingChanges());
@@ -303,8 +449,10 @@ public class LegacyVersioningTest extends TestCase {
         node.setProperty("jcr:configuration", "prod");
         session.save();
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
 
+        node = session.getNode("/data");
         node.setProperty("x", "1");
         session.save();
         assertEquals("prod", node.getProperty("jcr:configuration").getString());
@@ -313,7 +461,7 @@ public class LegacyVersioningTest extends TestCase {
     }
 
     public void testImportCreatesNoVersionHistory() throws Exception {
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         String xml = "<imported xmlns:jcr=\"http://www.jcp.org/jcr/1.0\""
                 + " jcr:primaryType=\"nt:unstructured\" jcr:mixinTypes=\"mix:versionable\"/>";
@@ -322,10 +470,7 @@ public class LegacyVersioningTest extends TestCase {
 
         Node imported = session.getNode("/imported");
         // the import creates no versioning property
-        assertFalse(imported.hasProperty("jcr:isCheckedOut"));
-        assertFalse(imported.hasProperty("jcr:versionHistory"));
-        assertFalse(imported.hasProperty("jcr:baseVersion"));
-        assertFalse(imported.hasProperty("jcr:predecessors"));
+        assertNoVersioningProperty(imported);
         assertFalse(session.getNode("/jcr:system/jcr:versionStorage").hasNodes());
         imported.setProperty("p", "v");
         session.save();
@@ -336,7 +481,7 @@ public class LegacyVersioningTest extends TestCase {
         addVersionableNode("a");
         session.getWorkspace().createWorkspace("other");
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         Session other = repository.login(new SimpleCredentials("admin", "admin".toCharArray()), "other");
         try {
@@ -353,49 +498,14 @@ public class LegacyVersioningTest extends TestCase {
         session.save();
         session.getWorkspace().getVersionManager().checkin(parent.getPath());
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
 
         session.getWorkspace().copy("/source", "/parent/child");
         assertTrue(session.nodeExists("/parent/child"));
     }
 
-    public void testHistoryWritesAreRefused() throws Exception {
-        Node node = addVersionableNode("a");
-        VersionManager vm = session.getWorkspace().getVersionManager();
-        Version version = vm.checkin(node.getPath());
-        vm.checkout(node.getPath());
-        VersionHistory history = vm.getVersionHistory(node.getPath());
-
-        versionManager().disableVersioning();
-
-        try {
-            history.addVersionLabel(version.getName(), "label", false);
-            fail("addVersionLabel must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the version history refuses
-        }
-        try {
-            history.removeVersion(version.getName());
-            fail("removeVersion must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the version history refuses
-        }
-        try {
-            vm.createActivity("activity");
-            fail("createActivity must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the version manager refuses
-        }
-        try {
-            vm.createConfiguration(node.getPath());
-            fail("createConfiguration must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the version manager refuses
-        }
-    }
-
     public void testCheckoutOfAMissingPathThrows() throws Exception {
-        versionManager().disableVersioning();
+        restartWithWritesOff();
         try {
             session.getWorkspace().getVersionManager().checkout("/missing");
             fail("checkout must still resolve its path");
@@ -404,30 +514,20 @@ public class LegacyVersioningTest extends TestCase {
         }
     }
 
-    public void testRecordOfTheSwitchIsReadable() throws Exception {
-        versionManager().disableVersioning();
-        Session fresh = login();
-        try {
-            Node storage = fresh.getNode("/jcr:system/jcr:versionStorage");
-            assertTrue(storage.getProperty("rep:legacyVersioningDisabled").getBoolean());
-            assertEquals(2, storage.getProperties().getSize());
-        } finally {
-            fresh.logout();
-        }
-    }
-
-    public void testConcurrentSessionsStillMerge() throws Exception {
+    public void testConcurrentSessionsStillMergeAfterTheRemoval() throws Exception {
         Node node = addVersionableNode("a");
         node.setProperty("p", "v1");
         session.save();
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
 
         // the second session changes /a and keeps the former list of its property names
         Session other = login();
         try {
             other.getNode("/a").addNode("child", "nt:unstructured");
             // the first session saves /a, and its cleanup removes the versioning properties
+            node = session.getNode("/a");
             node.setProperty("p", "v2");
             session.save();
             other.save();
@@ -445,8 +545,10 @@ public class LegacyVersioningTest extends TestCase {
         node.setProperty("jcr:configuration", "prod");
         session.save();
 
-        versionManager().disableVersioning();
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
 
+        node = session.getNode("/simple");
         node.setProperty("x", "1");
         session.save();
         assertEquals("prod", node.getProperty("jcr:configuration").getString());
@@ -455,69 +557,34 @@ public class LegacyVersioningTest extends TestCase {
         assertEquals("prod", session.getNode("/simple2").getProperty("jcr:configuration").getString());
     }
 
-    public void testEveryGuardedCallIsRefused() throws Exception {
-        final Node node = addVersionableNode("a");
-        final VersionManager vm = session.getWorkspace().getVersionManager();
-        final Version version = vm.checkin(node.getPath());
-        vm.checkout(node.getPath());
-        final VersionHistory history = vm.getVersionHistory(node.getPath());
-        history.addVersionLabel(version.getName(), "label", false);
-        final Node activity = vm.createActivity("activity");
-
-        versionManager().disableVersioning();
-
-        final String path = node.getPath();
-        assertRefused("checkin", new Call() { public void run() throws Exception { vm.checkin(path); } });
-        assertRefused("checkpoint", new Call() { public void run() throws Exception { vm.checkpoint(path); } });
-        assertRefused("getBaseVersion", new Call() { public void run() throws Exception { vm.getBaseVersion(path); } });
-        assertRefused("restore", new Call() { public void run() throws Exception { vm.restore(path, version.getName(), true); } });
-        assertRefused("restoreByLabel", new Call() { public void run() throws Exception { vm.restoreByLabel(path, "label", true); } });
-        assertRefused("node restore", new Call() { public void run() throws Exception { node.restore(version, true); } });
-        assertRefused("merge", new Call() { public void run() throws Exception { vm.merge(path, "default", true); } });
-        assertRefused("doneMerge", new Call() { public void run() throws Exception { vm.doneMerge(path, version); } });
-        assertRefused("cancelMerge", new Call() { public void run() throws Exception { vm.cancelMerge(path, version); } });
-        assertRefused("update", new Call() { public void run() throws Exception { node.update("default"); } });
-        assertRefused("removeActivity", new Call() { public void run() throws Exception { vm.removeActivity(activity); } });
-        assertRefused("activity merge", new Call() { public void run() throws Exception { vm.merge(activity); } });
-        assertRefused("removeVersionLabel", new Call() { public void run() throws Exception { history.removeVersionLabel("label"); } });
-        assertRefused("removeVersionHistory", new Call() { public void run() throws Exception { ((VersionHistoryImpl) history).removeVersionHistory(); } });
-    }
-
-    public void testCleanupLeavesTheReferencesOfAVersion() throws Exception {
+    public void testSaveBeforeTheRemovalLeavesTheReferencesOfAVersion() throws Exception {
         Node node = addVersionableNode("a");
         VersionManager vm = session.getWorkspace().getVersionManager();
         vm.checkin(node.getPath());
         vm.checkout(node.getPath());
         NodeId versionId = NodeId.valueOf(vm.getBaseVersion(node.getPath()).getIdentifier());
         PropertyId baseVersion = new PropertyId(((NodeImpl) node).getNodeId(), NameConstants.JCR_BASEVERSION);
+
+        restartWithWritesOff();
         BundleDbPersistenceManager pm = (BundleDbPersistenceManager) versionManager().getPersistenceManager();
         assertTrue(pm.loadReferencesTo(versionId).getReferences().contains(baseVersion));
 
-        versionManager().disableVersioning();
-
-        // the save removes jcr:baseVersion, and leaves the references of the version untouched
+        node = session.getNode("/a");
         node.setProperty("p", "v");
         session.save();
-        assertNoVersioningProperty(node);
+        assertTrue(node.hasProperty("jcr:baseVersion"));
         assertTrue(pm.loadReferencesTo(versionId).getReferences().contains(baseVersion));
-    }
-
-    private interface Call {
-        void run() throws Exception;
-    }
-
-    private static void assertRefused(String name, Call call) throws Exception {
-        try {
-            call.run();
-            fail(name + " must be refused once the versioning is disabled");
-        } catch (UnsupportedRepositoryOperationException expected) {
-            // the call is refused
-        }
     }
 
     private void start() throws Exception {
         repository = RepositoryImpl.create(RepositoryConfig.install(HOME));
         session = login();
+    }
+
+    private void restartWithWritesOff() throws Exception {
+        stop();
+        System.setProperty(LegacyVersioning.WRITES_PROPERTY, "false");
+        start();
     }
 
     private Session login() throws Exception {
@@ -539,6 +606,30 @@ public class LegacyVersioningTest extends TestCase {
         return repository.context.getInternalVersionManager();
     }
 
+    private String readRecord() throws Exception {
+        FileSystemResource record = new FileSystemResource(repository.context.getFileSystem(), RECORD);
+        if (!record.exists()) {
+            return null;
+        }
+        InputStream in = record.getInputStream();
+        try {
+            return IOUtils.toString(in, StandardCharsets.US_ASCII);
+        } finally {
+            in.close();
+        }
+    }
+
+    private void writeRecord(String state) throws Exception {
+        FileSystemResource record = new FileSystemResource(repository.context.getFileSystem(), RECORD);
+        record.makeParentDirs();
+        OutputStream out = record.getOutputStream();
+        try {
+            out.write(state.getBytes(StandardCharsets.US_ASCII));
+        } finally {
+            out.close();
+        }
+    }
+
     private Node addVersionableNode(String name) throws Exception {
         Node node = session.getRootNode().addNode(name, "nt:unstructured");
         node.addMixin("mix:versionable");
@@ -550,14 +641,5 @@ public class LegacyVersioningTest extends TestCase {
         for (String name : VERSIONING_PROPERTIES) {
             assertFalse(node.getPath() + " keeps " + name, node.hasProperty(name));
         }
-    }
-
-    /**
-     * Turns the switch on again. Only a test does that: the switch goes one way in production.
-     */
-    private static void resetSwitch() throws Exception {
-        Field field = LegacyVersioning.class.getDeclaredField("disabled");
-        field.setAccessible(true);
-        field.setBoolean(null, false);
     }
 }

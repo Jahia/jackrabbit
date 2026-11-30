@@ -20,7 +20,10 @@ import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Properties;
 
 import javax.jcr.InvalidItemStateException;
 import javax.jcr.PropertyType;
@@ -32,9 +35,11 @@ import javax.jcr.version.VersionException;
 
 import org.apache.commons.collections4.map.AbstractReferenceMap.ReferenceStrength;
 import org.apache.commons.collections4.map.ReferenceMap;
+import org.apache.jackrabbit.core.RepositoryContext;
 import org.apache.jackrabbit.core.SessionImpl;
 import org.apache.jackrabbit.core.cluster.UpdateEventChannel;
 import org.apache.jackrabbit.core.cluster.UpdateEventListener;
+import org.apache.jackrabbit.core.config.WorkspaceConfig;
 import org.apache.jackrabbit.core.fs.FileSystem;
 import org.apache.jackrabbit.core.id.ItemId;
 import org.apache.jackrabbit.core.id.NodeId;
@@ -137,9 +142,15 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     private final ISMLocking ismLocking;
 
     /**
-     * True when this version manager turned the switch off, so that only this repository resets it.
+     * The repository, which names the configuration of each workspace, or null when the caller
+     * gave none. The removal of the version storage needs it.
      */
-    private volatile boolean disabledHere;
+    private final RepositoryContext repositoryContext;
+
+    /**
+     * The record of the removal of the version storage, or null without a repository.
+     */
+    private final VersionStorageRemovalRecord removalRecord;
 
     /**
      * Map of returned items. this is kept for invalidating
@@ -148,7 +159,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             new ReferenceMap<>(ReferenceStrength.HARD, ReferenceStrength.WEAK);
 
     /**
-     * Creates a new internal version manager
+     * Creates a new internal version manager that cannot remove the version storage.
      *
      * @param pMgr underlying persistence manager
      * @param fs workspace file system
@@ -170,11 +181,44 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                               ItemStateCacheFactory cacheFactory,
                               ISMLocking ismLocking,
                               NodeIdFactory nodeIdFactory) throws RepositoryException {
+        this(pMgr, fs, ntReg, obsMgr, systemId, historiesId, activitiesId, cacheFactory, ismLocking, nodeIdFactory,
+                null);
+    }
+
+    /**
+     * Creates a new internal version manager.
+     *
+     * @param pMgr underlying persistence manager
+     * @param fs workspace file system
+     * @param ntReg node type registry
+     * @param obsMgr observation manager
+     * @param systemId node id of the version storage parent (i.e. jcr:system)
+     * @param historiesId node id of the version storage (i.e. jcr:versionStorage)
+     * @param activitiesId node id of the activities storage (i.e. jcr:activities)
+     * @param cacheFactory item state cache factory
+     * @param ismLocking workspace item state locking
+     * @param repositoryContext the repository, whose file system keeps the record of the removal of
+     *                          the version storage, or null
+     * @throws RepositoryException if an error occurs
+     */
+    public InternalVersionManagerImpl(PersistenceManager pMgr, FileSystem fs,
+                              NodeTypeRegistry ntReg,
+                              DelegatingObservationDispatcher obsMgr,
+                              NodeId systemId,
+                              NodeId historiesId,
+                              NodeId activitiesId,
+                              ItemStateCacheFactory cacheFactory,
+                              ISMLocking ismLocking,
+                              NodeIdFactory nodeIdFactory,
+                              RepositoryContext repositoryContext) throws RepositoryException {
         super(ntReg, historiesId, activitiesId, nodeIdFactory);
         try {
             this.pMgr = pMgr;
             this.fs = fs;
             this.escFactory = new DynamicESCFactory(obsMgr);
+            this.repositoryContext = repositoryContext;
+            this.removalRecord = repositoryContext == null
+                    ? null : new VersionStorageRemovalRecord(repositoryContext.getFileSystem());
 
             this.systemId = systemId;
             createRootsIfMissing();
@@ -190,12 +234,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             // create the virtual item state provider
             versProvider = new VersionItemStateProvider(historiesId, activitiesId, sharedStateMgr);
 
-            // at the end, so a failed construction leaves the switch as it was
-            if (pMgr.exists(new PropertyId(historiesId, LegacyVersioning.MARKER))) {
-                // the switch was recorded before a restart
-                disabledHere = true;
-                LegacyVersioning.disable();
-            }
+            // at the end, so a failed construction leaves the state as it was
+            LegacyVersioning.configure(removalRecord != null
+                    && removalRecord.read() != VersionStorageRemovalRecord.State.NONE);
         } catch (ItemStateException e) {
             throw new RepositoryException(e);
         }
@@ -228,53 +269,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     }
 
     /**
-     * Records the switch on the root of the version storage, directly into the persistence manager.
-     */
-    private void storeMarker() throws ItemStateException {
-        PropertyId markerId = new PropertyId(historiesId, LegacyVersioning.MARKER);
-        if (pMgr.exists(markerId)) {
-            return;
-        }
-        NodeState root = pMgr.load(historiesId);
-        PropertyState marker = pMgr.createNew(markerId);
-        marker.setMultiValued(false);
-        marker.setType(PropertyType.BOOLEAN);
-        marker.setValues(new InternalValue[]{InternalValue.create(true)});
-        root.addPropertyName(LegacyVersioning.MARKER);
-        ChangeLog cl = new ChangeLog();
-        cl.modified(root);
-        cl.added(marker);
-        pMgr.store(cl);
-    }
-
-    /**
-     * Turns the JCR versioning off for good. The method records the switch in the version storage,
-     * so that it survives a restart, then turns it off in this JVM.
-     *
-     * @throws RepositoryException if the switch cannot be recorded
-     */
-    public void disableVersioning() throws RepositoryException {
-        VersioningLock.WriteLock lock = acquireWriteLock();
-        try {
-            try {
-                sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
-                    public void run() throws ItemStateException {
-                        storeMarker();
-                    }
-                });
-            } catch (ItemStateException e) {
-                throw new RepositoryException("Unable to record the switch", e);
-            }
-            // the record exists, so the switch is off from now on, whatever follows
-            disabledHere = true;
-            LegacyVersioning.disable();
-            reloadAfterChange();
-        } finally {
-            lock.release();
-        }
-    }
-
-    /**
      * Empties the caches of this version manager that lie above the shared item state manager,
      * then loads the roots again.
      */
@@ -302,19 +296,72 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     }
 
     /**
-     * Removes every version history, every version and every activity of the repository, at the
-     * level of the persistence manager. Jahia calls it once the JCR versioning is disabled, so no
-     * reader nor writer of the version storage remains. The removal writes no cluster journal
-     * record, fires no observation event and updates no search index. It empties the caches of
-     * the version storage on this cluster node only. A session opened before the removal keeps the
-     * item states it cached until it logs out.
+     * Returns true when a removal of the version storage started and did not end, in this JVM or
+     * before a restart. A new call of {@link #removeAllVersions()} ends it.
      *
-     * @throws UnsupportedRepositoryOperationException if the versioning is enabled
-     * @throws RepositoryException if the removal fails
+     * @return true when the record of the removal says that it started and did not end
+     * @throws RepositoryException if the record cannot be read
+     */
+    public boolean isRemovalUnfinished() throws RepositoryException {
+        return removalRecord != null && removalRecord.read() == VersionStorageRemovalRecord.State.STARTED;
+    }
+
+    /**
+     * Removes every version history, every version and every activity of the repository, at the
+     * level of the persistence manager. The writes of the JCR versioning must be off, so no writer
+     * of the version storage remains.
+     * <p>
+     * Before the first change, the method records in the file system of the repository that the
+     * removal started. From then on, the version storage counts as removed, in this JVM and after a
+     * restart. A removal that fails or stops half way keeps that record, and a new call ends it.
+     * <p>
+     * The removal writes no cluster journal record, fires no observation event and updates no
+     * search index. It empties the caches of the version storage on this cluster node only. A
+     * session opened before the removal keeps the item states it cached until it logs out.
+     *
+     * @throws UnsupportedRepositoryOperationException if the writes of the JCR versioning are on
+     * @throws RepositoryException if the configuration does not allow the removal, or if it fails
      */
     public void removeAllVersions() throws RepositoryException {
         if (!LegacyVersioning.isDisabled()) {
-            throw new UnsupportedRepositoryOperationException("The JCR versioning must be disabled first");
+            throw new UnsupportedRepositoryOperationException("The writes of the JCR versioning must be disabled first: set "
+                    + LegacyVersioning.WRITES_PROPERTY + " to false");
+        }
+        final BundleDbPersistenceManager bundlePm = checkRemovable();
+        VersioningLock.WriteLock lock = acquireWriteLock();
+        try {
+            boolean systemExists;
+            try {
+                systemExists = pMgr.exists(systemId);
+            } catch (ItemStateException e) {
+                throw new RepositoryException("Unable to read jcr:system in the version storage", e);
+            }
+            if (!systemExists) {
+                // a former removal failed after the TRUNCATE, and could not store jcr:system again.
+                // The startup creates it again.
+                throw new RepositoryException("jcr:system is missing from the version storage: restart the "
+                        + "repository, then remove the versions again");
+            }
+            // the record comes first: a removal that stops half way leaves a removed version storage
+            removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
+            LegacyVersioning.markRemoved();
+            removeAllContentLocked(bundlePm);
+            removalRecord.write(VersionStorageRemovalRecord.State.COMPLETED);
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * Checks, before any change, that the removal empties the tables of the version storage and no
+     * other table.
+     *
+     * @return the persistence manager of the version storage
+     * @throws RepositoryException if the configuration does not allow the removal
+     */
+    private BundleDbPersistenceManager checkRemovable() throws RepositoryException {
+        if (repositoryContext == null) {
+            throw new RepositoryException("The version manager has no repository to record the removal");
         }
         if (!(pMgr instanceof BundleDbPersistenceManager)) {
             throw new RepositoryException("Unsupported persistence manager for the version storage: "
@@ -325,25 +372,27 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             throw new RepositoryException("Unsupported item state locking for the version storage: "
                     + ismLocking.getClass().getName());
         }
-        final BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
-        VersioningLock.WriteLock lock = acquireWriteLock();
-        try {
-            boolean systemExists;
-            try {
-                systemExists = pMgr.exists(systemId);
-            } catch (ItemStateException e) {
-                throw new RepositoryException("Unable to read jcr:system in the version storage", e);
-            }
-            if (!systemExists) {
-                // a former removal failed after the TRUNCATE. The startup creates jcr:system again, and
-                // the root of the version storage loses the record when storeMarker failed too.
-                throw new RepositoryException("jcr:system is missing from the version storage: restart the "
-                        + "repository, disable the versioning again, then remove the versions again");
-            }
-            removeAllContentLocked(bundlePm);
-        } finally {
-            lock.release();
+        BundleDbPersistenceManager bundlePm = (BundleDbPersistenceManager) pMgr;
+        if (!bundlePm.useDbBlobStore()) {
+            throw new RepositoryException("Unsupported storage of the binaries of the version storage: externalBLOBs is true");
         }
+        String prefix = normalizePrefix(bundlePm.getSchemaObjectPrefix());
+        if (prefix.isEmpty()) {
+            throw new RepositoryException("The tables of the version storage need a schemaObjectPrefix");
+        }
+        for (WorkspaceConfig config : repositoryContext.getRepositoryConfig().getWorkspaceConfigs()) {
+            Properties parameters = config.getPersistenceManagerConfig().getParameters();
+            if (prefix.equals(normalizePrefix(parameters.getProperty("schemaObjectPrefix")))
+                    && Objects.equals(bundlePm.getDataSourceName(), parameters.getProperty("dataSourceName"))) {
+                throw new RepositoryException("The workspace " + config.getName()
+                        + " uses the tables of the version storage");
+            }
+        }
+        return bundlePm;
+    }
+
+    private static String normalizePrefix(String prefix) {
+        return prefix == null ? "" : prefix.trim().toUpperCase(Locale.ENGLISH);
     }
 
     /**
@@ -354,7 +403,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         RepositoryException failure = null;
         try {
             versProvider.evictAll();
-            sharedStateMgr.changeAndEvictAll(new SharedItemStateManager.Change() {
+            sharedStateMgr.changeVersionStorage(new SharedItemStateManager.Change() {
                 public void run() throws ItemStateException {
                     // the version storage also keeps jcr:system, the parent of its roots
                     final ChangeLog system = snapshotSystemNode();
@@ -364,8 +413,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     } catch (ItemStateException e) {
                         recovery.fail(e);
                     }
-                    // jcr:system, the roots and the record of the switch come back even when the
-                    // removal fails half way, each step on its own
+                    // jcr:system and the roots come back even when the removal fails half way,
+                    // each step on its own
                     try {
                         if (!pMgr.exists(systemId)) {
                             pMgr.store(system);
@@ -375,11 +424,6 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     }
                     try {
                         createRootsIfMissing();
-                    } catch (ItemStateException e) {
-                        recovery.fail(e);
-                    }
-                    try {
-                        storeMarker();
                     } catch (ItemStateException e) {
                         recovery.fail(e);
                     }
@@ -468,10 +512,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * {@inheritDoc}
      */
     public void close() throws Exception {
-        // the switch belongs to this repository, and the next one reads its own record
-        if (disabledHere) {
-            LegacyVersioning.reset();
-        }
+        // the state belongs to this repository, and the next one reads its own
+        LegacyVersioning.reset();
         pMgr.close();
         fs.close();
     }

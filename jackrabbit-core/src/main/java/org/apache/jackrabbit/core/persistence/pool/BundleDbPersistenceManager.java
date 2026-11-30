@@ -35,6 +35,7 @@ import javax.jcr.RepositoryException;
 import javax.sql.DataSource;
 
 import org.apache.commons.io.IOUtils;
+import org.apache.jackrabbit.core.RepositoryImpl;
 import org.apache.jackrabbit.core.fs.FileSystem;
 import org.apache.jackrabbit.core.fs.FileSystemResource;
 import org.apache.jackrabbit.core.fs.local.LocalFileSystem;
@@ -708,17 +709,30 @@ public class BundleDbPersistenceManager
 
     /**
      * Removes every row of the tables of this persistence manager with a TRUNCATE, and empties its
-     * bundle cache. Jahia calls it on the persistence manager of the version storage only, once the
-     * JCR versioning is disabled. The item state managers above it keep their own caches.
+     * bundle cache. Only the version manager calls it, on the persistence manager of the version
+     * storage. The item state managers above it keep their own caches.
+     * <p>
+     * The method refuses a persistence manager that stores the root node of a workspace, or no root
+     * of the version storage, so it never empties the tables of a workspace. It also refuses
+     * binaries outside the database, because the table of the binaries is then absent.
      * <p>
      * The database account needs the privilege to truncate the tables: their ownership, or DROP on
      * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
-     * @throws ItemStateException if a table cannot be emptied
+     * @throws ItemStateException if the persistence manager is not the one of the version storage,
+     *         or if a table cannot be emptied
      */
     public synchronized void removeAllContent() throws ItemStateException {
         if (!initialized) {
             throw new IllegalStateException("not initialized");
+        }
+        // a workspace stores its root node, and the version storage stores the root of its versions
+        if (exists(RepositoryImpl.ROOT_NODE_ID) || !exists(RepositoryImpl.VERSION_STORAGE_NODE_ID)) {
+            throw new ItemStateException("Refused to empty " + schemaObjectPrefix
+                    + "*: the tables do not hold the version storage");
+        }
+        if (!useDbBlobStore()) {
+            throw new ItemStateException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true");
         }
         try {
             // BUNDLE first: a bundle never remains without its binaries

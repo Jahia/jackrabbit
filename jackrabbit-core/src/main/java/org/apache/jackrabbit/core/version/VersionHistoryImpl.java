@@ -167,7 +167,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
      */
     public void addVersionLabel(String versionName, String label, boolean move)
             throws VersionException, RepositoryException {
-        LegacyVersioning.check("addVersionLabel");
+        if (LegacyVersioning.skipsWrite("addVersionLabel")) {
+            return;
+        }
         try {
             // check permissions
             checkVersionManagementPermission();
@@ -184,7 +186,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
      * @see javax.jcr.version.VersionHistory#removeVersionLabel(String)
      */
     public void removeVersionLabel(String label) throws RepositoryException {
-        LegacyVersioning.check("removeVersionLabel");
+        if (LegacyVersioning.skipsWrite("removeVersionLabel")) {
+            return;
+        }
         try {
             // check permissions
             checkVersionManagementPermission();
@@ -258,7 +262,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
     public void removeVersion(String versionName)
             throws UnsupportedRepositoryOperationException, VersionException,
             RepositoryException {
-        LegacyVersioning.check("removeVersion");
+        if (LegacyVersioning.skipsWrite("removeVersion")) {
+            return;
+        }
         try {
             // check permissions
             checkVersionManagementPermission();
@@ -277,7 +283,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
      * @throws RepositoryException if an error occurs.
      */
     public void removeVersionHistory() throws RepositoryException {
-        LegacyVersioning.check("removeVersionHistory");
+        if (LegacyVersioning.skipsWrite("removeVersionHistory")) {
+            return;
+        }
         checkVersionManagementPermission();
         InternalVersionManager internalVersionManager =
                 sessionContext.getSessionImpl().getInternalVersionManager();

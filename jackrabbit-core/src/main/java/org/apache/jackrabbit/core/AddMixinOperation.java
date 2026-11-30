@@ -131,7 +131,7 @@ class AddMixinOperation implements SessionWriteOperation<Object> {
             for (PropertyDefinition aPda : mixin.getAutoCreatedPropertyDefinitions()) {
                 PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
                 if (LegacyVersioning.skipsAutoCreated(pd.unwrap())) {
-                    // the save would remove it again
+                    // with the writes of the versioning off, a node gets no versioning property
                     continue;
                 }
                 // make sure that the property is not already defined

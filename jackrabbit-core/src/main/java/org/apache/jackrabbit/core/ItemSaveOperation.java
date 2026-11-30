@@ -102,10 +102,11 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             return this;
         }
 
-        // with the versioning disabled, the save removes the versioning properties of the nodes it
-        // writes, before it collects the removed states
+        // once the version storage is removed, the save removes the versioning properties of the
+        // nodes it writes, before it collects the removed states. Until then, the migration of the
+        // histories reads them.
         Set<ItemId> cleanedOnly = Collections.emptySet();
-        if (LegacyVersioning.isDisabled()) {
+        if (LegacyVersioning.isRemoved()) {
             Set<ItemId> dirtyIds = new HashSet<ItemId>();
             for (ItemState itemState : dirty) {
                 dirtyIds.add(itemState.getId());
@@ -884,8 +885,8 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
 
     /**
      * Removes the versioning properties of each versionable node that the given transient states
-     * touch: a transient node, or the parent of a transient property. The JCR versioning is
-     * disabled, so the targets of these properties no longer exist.
+     * touch: a transient node, or the parent of a transient property. The version storage is
+     * removed, so the targets of these properties no longer exist.
      *
      * @return the ids of the nodes that lost a property
      */
