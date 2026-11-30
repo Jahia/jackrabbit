@@ -210,6 +210,24 @@ public class LegacyVersioningTest extends TestCase {
         assertTrue(node.isCheckedOut());
     }
 
+    public void testReadOfANodeWithNoHistoryThrows() throws Exception {
+        restartWithWritesOff();
+        Node node = addVersionableNode("a");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        try {
+            vm.getVersionHistory(node.getPath());
+            fail("a node with no version history has none to read");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the node was written with the writes off
+        }
+        try {
+            vm.getBaseVersion(node.getPath());
+            fail("a node with no base version has none to read");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the node was written with the writes off
+        }
+    }
+
     public void testCheckedInNodeAcceptsWrite() throws Exception {
         Node node = addVersionableNode("a");
         node.setProperty("p", "v1");

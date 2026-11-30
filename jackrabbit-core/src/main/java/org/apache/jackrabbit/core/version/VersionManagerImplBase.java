@@ -353,8 +353,12 @@ abstract public class VersionManagerImplBase {
             throws RepositoryException {
         boolean isFull = checkVersionable(state);
         if (isFull) {
-            NodeId id = state.getPropertyValue(NameConstants.JCR_VERSIONHISTORY).getNodeId();
-            return vMgr.getVersionHistory(id);
+            InternalValue value = state.getPropertyValue(NameConstants.JCR_VERSIONHISTORY);
+            if (value == null) {
+                // a node written with the writes of the JCR versioning off, or saved after the removal
+                throw new UnsupportedRepositoryOperationException("Node has no version history: " + state.getNodeId());
+            }
+            return vMgr.getVersionHistory(value.getNodeId());
         } else {
             return vMgr.getVersionHistoryOfNode(state.getNodeId());
         }
@@ -384,6 +388,10 @@ abstract public class VersionManagerImplBase {
         boolean isFull = checkVersionable(state);
         if (isFull) {
             NodeId id = getBaseVersionId(state);
+            if (id == null) {
+                // a node written with the writes of the JCR versioning off, or saved after the removal
+                throw new UnsupportedRepositoryOperationException("Node has no base version: " + state.getNodeId());
+            }
             return vMgr.getVersion(id);
         } else {
             // note, that the method currently only works for linear version
