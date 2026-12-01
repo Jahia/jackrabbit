@@ -222,6 +222,78 @@ public class LegacyVersioningTest extends TestCase {
         assertTrue(node.isCheckedOut());
     }
 
+    public void testCheckInOfASimpleVersionableNodeReturnsItsBaseVersion() throws Exception {
+        Node node = addSimpleVersionableNode("s");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        vm.checkin(node.getPath());
+        vm.checkout(node.getPath());
+        vm.checkin(node.getPath());
+        vm.checkout(node.getPath());
+
+        restartWithWritesOff();
+
+        vm = session.getWorkspace().getVersionManager();
+        String base = vm.getBaseVersion("/s").getName();
+        Version checkedIn = vm.checkin("/s");
+        assertNotNull(checkedIn);
+        assertEquals(base, checkedIn.getName());
+        Version checkpoint = vm.checkpoint("/s");
+        assertNotNull(checkpoint);
+        assertEquals(base, checkpoint.getName());
+        assertEquals(base, vm.getBaseVersion("/s").getName());
+    }
+
+    public void testCheckInOfASimpleVersionableNodeWithNoHistoryReturnsNull() throws Exception {
+        restartWithWritesOff();
+        Node node = addSimpleVersionableNode("s");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        assertNull(vm.checkin(node.getPath()));
+        assertNull(vm.checkpoint(node.getPath()));
+    }
+
+    public void testReadsOfASimpleVersionableNodeAfterTheRemovalThrow() throws Exception {
+        Node node = addSimpleVersionableNode("s");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
+
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        try {
+            vm.getVersionHistory("/s");
+            fail("the version history is removed");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version storage is removed
+        }
+        try {
+            vm.getBaseVersion("/s");
+            fail("the base version is removed");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version storage is removed
+        }
+        assertNull(vm.checkin("/s"));
+    }
+
+    public void testRepositoryCheckerChangesNothingWithTheWritesOff() throws Exception {
+        restartWithWritesOff();
+        Node node = addVersionableNode("a");
+        assertFalse(node.hasProperty("jcr:versionHistory"));
+
+        RepositoryChecker checker = new RepositoryChecker(
+                repository.getWorkspaceInfo(session.getWorkspace().getName()).getPersistenceManager(),
+                versionManager());
+        checker.check(RepositoryImpl.ROOT_NODE_ID, true, true);
+
+        Session fresh = login();
+        try {
+            Node checked = fresh.getNode("/a");
+            assertTrue(checked.isNodeType("mix:versionable"));
+            assertFalse(checked.hasProperty("jcr:versionHistory"));
+        } finally {
+            fresh.logout();
+        }
+    }
+
     public void testReadOfANodeWithNoHistoryThrows() throws Exception {
         restartWithWritesOff();
         Node node = addVersionableNode("a");
@@ -1028,6 +1100,13 @@ public class LegacyVersioningTest extends TestCase {
     private Node addVersionableNode(String name) throws Exception {
         Node node = session.getRootNode().addNode(name, "nt:unstructured");
         node.addMixin("mix:versionable");
+        session.save();
+        return node;
+    }
+
+    private Node addSimpleVersionableNode(String name) throws Exception {
+        Node node = session.getRootNode().addNode(name, "nt:unstructured");
+        node.addMixin("mix:simpleVersionable");
         session.save();
         return node;
     }

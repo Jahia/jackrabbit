@@ -105,7 +105,12 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     private Version baseVersionOrNull(String absPath) throws RepositoryException {
         NodeImpl node = (NodeImpl) session.getNode(absPath);
-        if (LegacyVersioning.isRemoved() || !node.getNodeState().hasPropertyName(NameConstants.JCR_BASEVERSION)) {
+        if (LegacyVersioning.isRemoved()) {
+            return null;
+        }
+        // a simple-versionable node has no jcr:baseVersion: its base version is the head of its history
+        if (node.isNodeType(NameConstants.MIX_VERSIONABLE)
+                && !node.getNodeState().hasPropertyName(NameConstants.JCR_BASEVERSION)) {
             return null;
         }
         try {

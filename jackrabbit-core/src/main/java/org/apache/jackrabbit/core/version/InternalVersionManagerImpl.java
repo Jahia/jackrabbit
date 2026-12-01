@@ -298,8 +298,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
 
     /**
      * Returns true when a removal of the version storage started and did not end, in this JVM or
-     * before a restart. A new call of {@link #removeAllVersions()} ends it, after a restart when an
-     * {@link Error} stopped the removal.
+     * before a restart. A new call of {@link #removeAllVersions()} ends it. When an {@link Error}
+     * stopped the removal after the TRUNCATE of the BUNDLE table, the new call runs after a restart.
      *
      * @return true when the record of the removal says that it started and did not end
      * @throws RepositoryException if the record cannot be read
@@ -319,8 +319,10 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * step starts, or its first TRUNCATE removes nothing. Any other failure keeps the record, a
      * runtime exception or an {@link Error} of the TRUNCATE step included. The version storage then
      * counts as removed, and a new call ends the removal. An {@link Error} of the TRUNCATE step also
-     * skips the restore of <code>jcr:system</code>, so a new call refuses until a restart creates it
-     * again. When the record cannot be removed, the record stays, and the version storage counts as
+     * skips the restore of <code>jcr:system</code>. The step empties REFS, then BUNDLE, then BINVAL,
+     * and <code>jcr:system</code> is a row of BUNDLE. After an {@link Error} that follows the
+     * TRUNCATE of BUNDLE, a new call refuses until a restart creates <code>jcr:system</code> again.
+     * When the record cannot be removed, the record stays, and the version storage counts as
      * removed, as it would after a restart.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
@@ -452,7 +454,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                         recovery.fail(new ItemStateException("Unable to remove the versions", e));
                     }
                     // jcr:system and the roots come back after an exception of the removal, each
-                    // step on its own. An Error skips them, and the startup creates them again.
+                    // step on its own. An Error skips them, and the startup creates them again
+                    // when the TRUNCATE of BUNDLE removed them.
                     try {
                         if (!pMgr.exists(systemId)) {
                             pMgr.store(system);
