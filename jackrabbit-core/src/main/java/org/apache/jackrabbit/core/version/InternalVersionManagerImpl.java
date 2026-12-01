@@ -323,7 +323,10 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * and <code>jcr:system</code> is a row of BUNDLE. After an {@link Error} that follows the
      * TRUNCATE of BUNDLE, a new call refuses until a restart creates <code>jcr:system</code> again.
      * When the record cannot be removed, the record stays, and the version storage counts as
-     * removed, as it would after a restart.
+     * removed, as it would after a restart. A failed write of the record that no clear can undo
+     * leaves this JVM as it was, because no row was removed. A failed write over the record of a
+     * former removal leaves a record that reads as STARTED. The version storage then counts as
+     * removed, and a new call ends the removal.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
      * search index. It empties the caches of the version storage on this cluster node only. A
@@ -355,20 +358,24 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             // the record comes first: a removal that stops half way leaves a removed version storage
             VersionStorageRemovalRecord.State before = removalRecord.read();
             AtomicBoolean changed = new AtomicBoolean();
+            boolean recordWritten = false;
             try {
-                // a failed write can leave an empty record, which the catch clears like any failure
-                // before the TRUNCATE
+                // on a first removal, the catch clears the empty record that a failed write can
+                // leave, as it clears the record after any failure before the TRUNCATE
                 removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
+                recordWritten = true;
                 removeAllContentLocked(bundlePm, changed);
             } catch (RepositoryException | RuntimeException | Error e) {
                 if (before == VersionStorageRemovalRecord.State.NONE && !changed.get()) {
                     // every row remains, so the version storage is as it was
                     try {
                         removalRecord.clear();
-                    } catch (RepositoryException clearFailure) {
-                        // the record stays, so this JVM reads the storage as a restart would
+                    } catch (RepositoryException | RuntimeException clearFailure) {
                         e.addSuppressed(clearFailure);
-                        LegacyVersioning.markRemoved();
+                        if (recordWritten) {
+                            // the record stays, so this JVM reads the storage as a restart would
+                            LegacyVersioning.markRemoved();
+                        }
                     }
                 } else {
                     LegacyVersioning.markRemoved();

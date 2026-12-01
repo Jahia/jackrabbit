@@ -83,6 +83,7 @@ public class LegacyVersioningTest extends TestCase {
         } finally {
             System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
             FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.FIRST_TRUNCATE);
+            FailingRecordFileSystem.reset();
             FileUtils.deleteDirectory(HOME);
             super.tearDown();
         }
@@ -465,23 +466,47 @@ public class LegacyVersioningTest extends TestCase {
     public void testFailedWriteOfTheRecordLeavesTheStorageAsItWas() throws Exception {
         Node node = addVersionableNode("a");
         session.getWorkspace().getVersionManager().checkin(node.getPath());
-        replaceInConfiguration("<FileSystem class=\"org.apache.jackrabbit.core.fs.local.LocalFileSystem\">\n"
-                        + "        <param name=\"path\" value=\"${rep.home}/repository\"/>",
-                "<FileSystem class=\"org.apache.jackrabbit.core.version.FailingRecordFileSystem\">\n"
-                        + "        <param name=\"path\" value=\"${rep.home}/repository\"/>");
+        useFailingRecordFileSystem();
 
         restartWithWritesOff();
         FailingRecordFileSystem.failNextWrite();
-        try {
-            versionManager().removeAllVersions();
-            fail("the write of the record fails");
-        } catch (RepositoryException expected) {
-            // the disk is full
-        }
+        assertRemovalFailsOnTheWriteOfTheRecord();
         assertStorageAsItWas();
         // a restart reads no record either
         restartWithWritesOff();
         assertStorageAsItWas();
+    }
+
+    public void testFailedWriteAndFailedClearLeaveTheStorageAsItWas() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        useFailingRecordFileSystem();
+
+        restartWithWritesOff();
+        FailingRecordFileSystem.failNextWrite(FailingRecordFileSystem.Failure.LOST_CONNECTION);
+        assertRemovalFailsOnTheWriteOfTheRecord();
+        // no row was removed, so this JVM still reads the version storage
+        assertStorageAsItWas();
+        restartWithWritesOff();
+        assertStorageAsItWas();
+    }
+
+    private void useFailingRecordFileSystem() throws Exception {
+        replaceInConfiguration("<FileSystem class=\"org.apache.jackrabbit.core.fs.local.LocalFileSystem\">\n"
+                        + "        <param name=\"path\" value=\"${rep.home}/repository\"/>",
+                "<FileSystem class=\"org.apache.jackrabbit.core.version.FailingRecordFileSystem\">\n"
+                        + "        <param name=\"path\" value=\"${rep.home}/repository\"/>");
+    }
+
+    private void assertRemovalFailsOnTheWriteOfTheRecord() throws Exception {
+        try {
+            versionManager().removeAllVersions();
+            fail("the write of the record fails");
+        } catch (RepositoryException expected) {
+            assertTrue(expected.getMessage(),
+                    expected.getMessage().startsWith("Unable to write the record of the removal"));
+        }
+        assertFalse(FailingRecordFileSystem.isFailurePending());
     }
 
     public void testRemovalThatFailsAfterItsFirstTruncateStaysUnfinished() throws Exception {

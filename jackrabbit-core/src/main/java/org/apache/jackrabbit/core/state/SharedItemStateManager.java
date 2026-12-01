@@ -465,11 +465,21 @@ public class SharedItemStateManager
      */
     protected void changeAndEvictAll(Change change) throws ItemStateException {
         ISMLocking.WriteLock lock = acquireWriteLock(null);
+        Throwable failure = null;
         try {
             change.run();
+        } catch (ItemStateException | RuntimeException | Error e) {
+            failure = e;
+            throw e;
         } finally {
             try {
                 cache.evictAll();
+            } catch (RuntimeException evictionFailure) {
+                // the failure of the change explains the failure of the removal
+                if (failure == null) {
+                    throw evictionFailure;
+                }
+                failure.addSuppressed(evictionFailure);
             } finally {
                 lock.release();
             }
