@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.UUID;
 
 import javax.jcr.ImportUUIDBehavior;
+import javax.jcr.InvalidItemStateException;
 import javax.jcr.Node;
 import javax.jcr.PathNotFoundException;
 import javax.jcr.PropertyType;
@@ -410,6 +411,62 @@ public class LegacyVersioningTest extends TestCase {
         assertTrue(versionManager().isRemovalUnfinished());
         // jcr:system came back after the failure
         assertTrue(versionManager().getPersistenceManager().exists(RepositoryImpl.SYSTEM_ROOT_NODE_ID));
+    }
+
+    public void testErrorAfterTheFirstTruncateKeepsTheRecord() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        useFailingPersistenceManager();
+
+        restartWithWritesOff();
+        FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.ERROR_AFTER_FIRST_TRUNCATE);
+        try {
+            versionManager().removeAllVersions();
+            fail("an error follows the first TRUNCATE");
+        } catch (LinkageError expected) {
+            // the table of the bundles is empty
+        }
+        assertEquals("STARTED", readRecord());
+        assertTrue(LegacyVersioning.isRemoved());
+
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertTrue(versionManager().isRemovalUnfinished());
+    }
+
+    public void testFailedUpdateLeavesNoCleanupInTheSession() throws Exception {
+        Node node = addVersionableNode("a");
+        node.setProperty("p", "v1");
+        Node other = session.getRootNode().addNode("b", "nt:unstructured");
+        other.setProperty("q", "v1");
+        session.save();
+
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
+
+        // a second session changes the same property of /b, so the update of the first session fails
+        session.getNode("/a").setProperty("p", "v2");
+        session.getNode("/b").setProperty("q", "v2");
+        Session writer = login();
+        try {
+            writer.getNode("/b").setProperty("q", "v3");
+            writer.save();
+        } finally {
+            writer.logout();
+        }
+        try {
+            session.save();
+            fail("another session changed /b/q");
+        } catch (InvalidItemStateException expected) {
+            // the persistence of /b/q fails after the cleanup of /a
+        }
+        // the cleanup of /a is undone. Upstream Jackrabbit also drops the change of /a/p here,
+        // with the writes on too, so the test does not check it.
+        node = session.getNode("/a");
+        assertTrue(node.hasProperty("jcr:versionHistory"));
+        assertTrue(node.hasProperty("jcr:baseVersion"));
+        assertFalse(node.isModified());
+        assertTrue(session.getNode("/b").getProperty("q").isModified());
     }
 
     public void testRemovalRefusesAMissingSystemNode() throws Exception {

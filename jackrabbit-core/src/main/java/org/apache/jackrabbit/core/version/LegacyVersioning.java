@@ -111,7 +111,8 @@ public final class LegacyVersioning {
 
     /**
      * Records that the version storage counts as removed. Only the version manager calls it, once
-     * the removal changed a table, or once it failed after its first TRUNCATE.
+     * the removal changed a table, or once it failed after its first TRUNCATE. It also calls it when
+     * a removal changed nothing but could not remove its record, because a restart reads that record.
      */
     static synchronized void markRemoved() {
         removed = true;
@@ -135,7 +136,8 @@ public final class LegacyVersioning {
     /**
      * Returns true when the writes of the JCR versioning are off.
      *
-     * @return true when {@link #WRITES_PROPERTY} is false
+     * @return true when {@link #WRITES_PROPERTY} is false, or when the repository recorded a removal
+     *         of the version storage
      */
     public static boolean isDisabled() {
         return disabled;
@@ -143,9 +145,10 @@ public final class LegacyVersioning {
 
     /**
      * Returns true once the version storage counts as removed. In this JVM, that happens once the
-     * removal changed a table, or once it failed after its first TRUNCATE. At a startup, that
-     * happens when the repository finds a record of a removal. The version storage then keeps no
-     * version, or only part of them.
+     * removal changed a table, or once it failed after its first TRUNCATE. It also happens when a
+     * removal changed nothing but could not remove its record. At a startup, that happens when the
+     * repository finds a record of a removal. The version storage then keeps no version, or only
+     * part of them.
      *
      * @return true when the version storage counts as removed
      */

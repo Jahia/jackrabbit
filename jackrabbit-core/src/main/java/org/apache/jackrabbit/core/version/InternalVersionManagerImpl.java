@@ -316,7 +316,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * removal started, so a restart reads the version storage as removed. A removal that fails or
      * stops after its first TRUNCATE keeps that record, and a new call ends it. A first removal that
      * fails before its first TRUNCATE empties a table removes nothing. It then removes the record and
-     * leaves the storage readable.
+     * leaves the storage readable. When the record cannot be removed, the record stays, and the
+     * version storage counts as removed, as it would after a restart.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
      * search index. It empties the caches of the version storage on this cluster node only. A
@@ -419,8 +420,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     /**
      * Removes every version under the write lock of the versioning, which the caller holds.
      *
-     * @param changed set to true once the TRUNCATE step may have removed a row. It stays false on a
-     *        failure before that step, and on a {@link BundleDbPersistenceManager.NothingRemovedException}.
+     * @param changed set to true when the TRUNCATE step starts, and back to false on a
+     *        {@link BundleDbPersistenceManager.NothingRemovedException}. It stays false on a failure
+     *        before that step.
      */
     private void removeAllContentLocked(final BundleDbPersistenceManager bundlePm, final AtomicBoolean changed)
             throws RepositoryException {
@@ -433,17 +435,16 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     // the version storage also keeps jcr:system, the parent of its roots
                     final ChangeLog system = snapshotSystemNode();
                     Recovery recovery = new Recovery();
+                    // any failure of the TRUNCATE step may follow a TRUNCATE, an Error included
+                    changed.set(true);
                     try {
                         bundlePm.removeAllContent();
-                        changed.set(true);
                     } catch (BundleDbPersistenceManager.NothingRemovedException e) {
+                        changed.set(false);
                         recovery.fail(e);
                     } catch (ItemStateException e) {
-                        changed.set(true);
                         recovery.fail(e);
                     } catch (RuntimeException e) {
-                        // a failure that names no step may follow a TRUNCATE
-                        changed.set(true);
                         recovery.fail(new ItemStateException("Unable to remove the versions", e));
                     }
                     // jcr:system and the roots come back even when the removal fails half way,
