@@ -24,12 +24,15 @@ import org.slf4j.LoggerFactory;
  * <li>Each write of the version API does nothing and logs a warning that names the class of its
  * caller: checkin, checkout, checkpoint, restore, merge, the labels, the removal of a
  * version, the configurations and the activities.</li>
- * <li>The reads of the version API keep working, so the versions written before stay readable.</li>
+ * <li>Until the removal of the version storage, the reads of the version API keep working, so the
+ * versions written before stay readable.</li>
  * </ul>
  * <p>
  * Once the removal of the version storage starts, the repository records it in its file system.
- * From then on, and at each startup, the version storage counts as removed. A save then removes the
- * versioning properties of each versionable node it writes, because their targets no longer exist.
+ * Once the removal empties a table, and at each startup with that record, the version storage counts
+ * as removed. A read of a version history or of a base version then throws
+ * {@link javax.jcr.UnsupportedRepositoryOperationException}, and a save removes the versioning
+ * properties of each versionable node it writes, because their targets no longer exist.
  * <p>
  * The state is a set of static fields, because a JVM runs one Jahia repository. The version manager
  * of that repository sets them when it starts, and resets them when it closes.

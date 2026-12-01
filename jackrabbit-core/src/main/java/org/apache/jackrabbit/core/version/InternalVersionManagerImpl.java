@@ -312,8 +312,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * of the version storage remains.
      * <p>
      * Before the first change, the method records in the file system of the repository that the
-     * removal started. From then on, the version storage counts as removed, in this JVM and after a
-     * restart. A removal that fails or stops half way keeps that record, and a new call ends it.
+     * removal started, so a restart reads the version storage as removed. A removal that fails or
+     * stops after its first TRUNCATE keeps that record, and a new call ends it. A first removal whose
+     * first TRUNCATE fails removes nothing, so it removes the record and leaves the storage readable.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
      * search index. It empties the caches of the version storage on this cluster node only. A

@@ -732,7 +732,8 @@ public class BundleDbPersistenceManager
      * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
      * @throws NothingRemovedException if the persistence manager is not the one of the version
-     *         storage, or if the first table cannot be emptied: no row is gone
+     *         storage, if externalBLOBs is true, or if the first table cannot be emptied: no row is
+     *         gone
      * @throws ItemStateException if a later table cannot be emptied
      */
     public synchronized void removeAllContent() throws ItemStateException {
