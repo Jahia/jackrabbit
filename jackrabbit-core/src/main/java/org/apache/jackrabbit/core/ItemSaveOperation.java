@@ -117,24 +117,24 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             Set<NodeId> cleaned = cleanup.removedNames.keySet();
             try {
                 removeVersioningProperties(context, dirty, cleanup);
+                if (!cleaned.isEmpty()) {
+                    dirty = getTransientStatesOrLogout(context);
+                    // the saved item itself may only now be transient, and this.state still contains
+                    // its former state
+                    if (cleaned.contains(state.getId()) && !dirtyIds.contains(state.getId())) {
+                        try {
+                            dirty.add(stateMgr.getTransientItemState(state.getId()));
+                        } catch (ItemStateException e) {
+                            throw new RepositoryException("Unable to read the cleaned state of " + state.getId(), e);
+                        }
+                    }
+                    // a node that only the cleanup changed skips the validation of its node type
+                    cleanedOnly = new HashSet<ItemId>(cleaned);
+                    cleanedOnly.removeAll(dirtyIds);
+                }
             } catch (RepositoryException | RuntimeException e) {
                 cleanup.undo(stateMgr, dirtyIds, e);
                 throw e;
-            }
-            if (!cleaned.isEmpty()) {
-                dirty = getTransientStatesOrLogout(context);
-                // the saved item itself may only now be transient, and this.state still contains its
-                // former state
-                if (cleaned.contains(state.getId()) && !dirtyIds.contains(state.getId())) {
-                    try {
-                        dirty.add(stateMgr.getTransientItemState(state.getId()));
-                    } catch (ItemStateException e) {
-                        throw new RepositoryException("Unable to read the cleaned state of " + state.getId(), e);
-                    }
-                }
-                // a node that only the cleanup changed skips the validation of its node type
-                cleanedOnly = new HashSet<ItemId>(cleaned);
-                cleanedOnly.removeAll(dirtyIds);
             }
         }
 

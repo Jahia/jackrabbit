@@ -354,9 +354,11 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             }
             // the record comes first: a removal that stops half way leaves a removed version storage
             VersionStorageRemovalRecord.State before = removalRecord.read();
-            removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
             AtomicBoolean changed = new AtomicBoolean();
             try {
+                // a failed write can leave an empty record, which the catch clears like any failure
+                // before the TRUNCATE
+                removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
                 removeAllContentLocked(bundlePm, changed);
             } catch (RepositoryException | RuntimeException | Error e) {
                 if (before == VersionStorageRemovalRecord.State.NONE && !changed.get()) {

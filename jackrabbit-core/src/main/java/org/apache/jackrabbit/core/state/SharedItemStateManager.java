@@ -468,8 +468,11 @@ public class SharedItemStateManager
         try {
             change.run();
         } finally {
-            cache.evictAll();
-            lock.release();
+            try {
+                cache.evictAll();
+            } finally {
+                lock.release();
+            }
         }
     }
 

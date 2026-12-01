@@ -40,6 +40,7 @@ import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
 import org.apache.jackrabbit.core.state.ChangeLog;
 import org.apache.jackrabbit.core.state.ItemStateException;
 import org.apache.jackrabbit.core.version.FailingTruncatePersistenceManager;
+import org.apache.jackrabbit.core.version.FailingRecordFileSystem;
 import org.apache.jackrabbit.core.version.InternalVersionHistory;
 import org.apache.jackrabbit.core.version.InternalVersionManager;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
@@ -458,6 +459,28 @@ public class LegacyVersioningTest extends TestCase {
         } finally {
             FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.FIRST_TRUNCATE);
         }
+        assertStorageAsItWas();
+    }
+
+    public void testFailedWriteOfTheRecordLeavesTheStorageAsItWas() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        replaceInConfiguration("<FileSystem class=\"org.apache.jackrabbit.core.fs.local.LocalFileSystem\">\n"
+                        + "        <param name=\"path\" value=\"${rep.home}/repository\"/>",
+                "<FileSystem class=\"org.apache.jackrabbit.core.version.FailingRecordFileSystem\">\n"
+                        + "        <param name=\"path\" value=\"${rep.home}/repository\"/>");
+
+        restartWithWritesOff();
+        FailingRecordFileSystem.failNextWrite();
+        try {
+            versionManager().removeAllVersions();
+            fail("the write of the record fails");
+        } catch (RepositoryException expected) {
+            // the disk is full
+        }
+        assertStorageAsItWas();
+        // a restart reads no record either
+        restartWithWritesOff();
         assertStorageAsItWas();
     }
 
