@@ -708,6 +708,18 @@ public class BundleDbPersistenceManager
     }
 
     /**
+     * The failure of {@link #removeAllContent()} before its first change: every row remains.
+     */
+    public static class NothingRemovedException extends ItemStateException {
+
+        private static final long serialVersionUID = 1L;
+
+        public NothingRemovedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
      * Removes every row of the tables of this persistence manager with a TRUNCATE, and empties its
      * bundle cache. Only the version manager calls it, on the persistence manager of the version
      * storage. The item state managers above it keep their own caches.
@@ -719,8 +731,9 @@ public class BundleDbPersistenceManager
      * The database account needs the privilege to truncate the tables: their ownership, or DROP on
      * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
-     * @throws ItemStateException if the persistence manager is not the one of the version storage,
-     *         or if a table cannot be emptied
+     * @throws NothingRemovedException if the persistence manager is not the one of the version
+     *         storage, or if the first table cannot be emptied: no row is gone
+     * @throws ItemStateException if a later table cannot be emptied
      */
     public synchronized void removeAllContent() throws ItemStateException {
         if (!initialized) {
@@ -728,14 +741,15 @@ public class BundleDbPersistenceManager
         }
         // a workspace stores its root node, and the version storage stores the root of its versions
         if (exists(RepositoryImpl.ROOT_NODE_ID) || !exists(RepositoryImpl.VERSION_STORAGE_NODE_ID)) {
-            throw new ItemStateException("Refused to empty " + schemaObjectPrefix
-                    + "*: the tables do not hold the version storage");
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
+                    + "*: the tables do not hold the version storage", null);
         }
         if (!useDbBlobStore()) {
-            throw new ItemStateException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true");
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true", null);
         }
         try {
             // BUNDLE first: a bundle never remains without its binaries
+            boolean first = true;
             for (String table : new String[] {"BUNDLE", "REFS", "BINVAL"}) {
                 String name = schemaObjectPrefix + table;
                 try {
@@ -743,8 +757,10 @@ public class BundleDbPersistenceManager
                     // block this persistence manager until it ends.
                     conHelper.exec("truncate table " + name);
                 } catch (SQLException e) {
-                    throw new ItemStateException("Unable to truncate " + name, e);
+                    throw first ? new NothingRemovedException("Unable to truncate " + name, e)
+                            : new ItemStateException("Unable to truncate " + name, e);
                 }
+                first = false;
             }
         } finally {
             evictAllBundles();

@@ -235,7 +235,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             versProvider = new VersionItemStateProvider(historiesId, activitiesId, sharedStateMgr);
 
             // at the end, so a failed construction leaves the state as it was
-            LegacyVersioning.configure(removalRecord != null
+            LegacyVersioning.configure(this, removalRecord != null
                     && removalRecord.read() != VersionStorageRemovalRecord.State.NONE);
         } catch (ItemStateException e) {
             throw new RepositoryException(e);
@@ -343,9 +343,20 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                         + "repository, then remove the versions again");
             }
             // the record comes first: a removal that stops half way leaves a removed version storage
+            VersionStorageRemovalRecord.State before = removalRecord.read();
             removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
+            try {
+                removeAllContentLocked(bundlePm);
+            } catch (RepositoryException e) {
+                if (before == VersionStorageRemovalRecord.State.NONE && removedNothing(e)) {
+                    // every row remains, so the version storage is as it was
+                    removalRecord.clear();
+                } else {
+                    LegacyVersioning.markRemoved();
+                }
+                throw e;
+            }
             LegacyVersioning.markRemoved();
-            removeAllContentLocked(bundlePm);
             removalRecord.write(VersionStorageRemovalRecord.State.COMPLETED);
         } finally {
             lock.release();
@@ -389,6 +400,10 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             }
         }
         return bundlePm;
+    }
+
+    private static boolean removedNothing(RepositoryException e) {
+        return e.getCause() instanceof BundleDbPersistenceManager.NothingRemovedException;
     }
 
     private static String normalizePrefix(String prefix) {
@@ -513,7 +528,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      */
     public void close() throws Exception {
         // the state belongs to this repository, and the next one reads its own
-        LegacyVersioning.reset();
+        LegacyVersioning.reset(this);
         pMgr.close();
         fs.close();
     }

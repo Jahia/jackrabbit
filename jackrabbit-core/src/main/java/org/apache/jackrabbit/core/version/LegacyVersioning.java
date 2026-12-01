@@ -22,7 +22,7 @@ import org.slf4j.LoggerFactory;
  * node, a new mixin and a workspace import get no <code>jcr:isCheckedOut</code>, although the node
  * type creates it automatically.</li>
  * <li>Each write of the version API does nothing and logs a warning that names the class of its
- * caller: checkin, checkout, checkpoint, restore, update, merge, the labels, the removal of a
+ * caller: checkin, checkout, checkpoint, restore, merge, the labels, the removal of a
  * version, the configurations and the activities.</li>
  * <li>The reads of the version API keep working, so the versions written before stay readable.</li>
  * </ul>
@@ -72,6 +72,11 @@ public final class LegacyVersioning {
     private static volatile boolean removed;
 
     /**
+     * The version manager that configured the state, and that alone resets it.
+     */
+    private static Object owner;
+
+    /**
      * The pairs of an operation and a caller class that logged a warning already. Later calls log
      * at debug level, so a caller in a loop does not flood the log.
      */
@@ -84,9 +89,11 @@ public final class LegacyVersioning {
      * Reads {@link #WRITES_PROPERTY}, and takes the state of the version storage that the
      * repository recorded. Only the version manager calls it, when the repository starts.
      *
+     * @param manager the version manager of the repository
      * @param storageRemoved true when the repository recorded the removal of the version storage
      */
-    static synchronized void configure(boolean storageRemoved) {
+    static synchronized void configure(Object manager, boolean storageRemoved) {
+        owner = manager;
         disabled = "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
         removed = storageRemoved;
         if (disabled) {
@@ -110,9 +117,16 @@ public final class LegacyVersioning {
     }
 
     /**
-     * Returns to the state of upstream Jackrabbit, when the repository closes.
+     * Returns to the state of upstream Jackrabbit, when the repository that configured the state
+     * closes. A second repository of the JVM that closes changes nothing.
+     *
+     * @param manager the version manager of the repository that closes
      */
-    static synchronized void reset() {
+    static synchronized void reset(Object manager) {
+        if (manager != owner) {
+            return;
+        }
+        owner = null;
         disabled = false;
         removed = false;
         warned.clear();
@@ -188,7 +202,11 @@ public final class LegacyVersioning {
      * Jahia, which only pass the call on.
      */
     private static String findCaller() {
-        for (StackTraceElement frame : new Throwable().getStackTrace()) {
+        return findCaller(new Throwable().getStackTrace());
+    }
+
+    static String findCaller(StackTraceElement[] stack) {
+        for (StackTraceElement frame : stack) {
             String name = frame.getClassName();
             if (!isPassThrough(name)) {
                 return name;
@@ -203,9 +221,11 @@ public final class LegacyVersioning {
                 || className.startsWith("sun.") || className.startsWith("com.sun.")) {
             return true;
         }
-        // the JCR wrappers of Jahia: JCRNodeWrapperImpl, JCRWorkspaceWrapper$VersionManagerWrapper,
-        // and the decorators of the nodes
+        // the JCR wrappers of Jahia, such as JCRNodeWrapperImpl and JCRWorkspaceWrapper$VersionManagerWrapper,
+        // the decorators of the nodes, and the classes that run their callbacks
         return className.startsWith("org.jahia.services.content.decorator.")
-                || className.startsWith("org.jahia.services.content.JCR") && className.contains("Wrapper");
+                || className.startsWith("org.jahia.services.content.JCR") && className.contains("Wrapper")
+                || className.startsWith("org.jahia.services.content.JCRObservationManager")
+                || className.startsWith("org.jahia.services.content.JCRTemplate");
     }
 }

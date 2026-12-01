@@ -435,9 +435,6 @@ public class VersionManagerImpl extends VersionManagerImplConfig
      */
     public void update(NodeImpl node, String srcWorkspaceName)
             throws RepositoryException {
-        if (LegacyVersioning.skipsWrite("update")) {
-            return;
-        }
         NodeStateEx state = getNodeState(node,
                 ItemValidator.CHECK_PENDING_CHANGES,
                 Permission.VERSION_MNGMT);

@@ -73,6 +73,21 @@ final class VersionStorageRemovalRecord {
     }
 
     /**
+     * Removes the record, when a removal changed nothing.
+     *
+     * @throws RepositoryException if the record cannot be removed
+     */
+    void clear() throws RepositoryException {
+        try {
+            if (resource.exists()) {
+                resource.delete();
+            }
+        } catch (FileSystemException e) {
+            throw new RepositoryException("Unable to remove the record of the removal of the version storage: " + PATH, e);
+        }
+    }
+
+    /**
      * Writes the state of the removal.
      *
      * @param state {@link State#STARTED} or {@link State#COMPLETED}

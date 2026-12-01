@@ -302,6 +302,70 @@ public class LegacyVersioningTest extends TestCase {
         assertFalse(versionManager().isRemovalUnfinished());
     }
 
+    public void testReadsAfterTheRemovalReturnNoVersion() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
+
+        // the node keeps its versioning properties until its next save, and has no version to read
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        assertTrue(session.getNode("/a").hasProperty("jcr:baseVersion"));
+        try {
+            vm.getBaseVersion("/a");
+            fail("the base version is removed");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version storage is removed
+        }
+        try {
+            vm.getVersionHistory("/a");
+            fail("the version history is removed");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // the version storage is removed
+        }
+    }
+
+    public void testFailedFirstTruncateLeavesTheStorageAsItWas() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        replaceInConfiguration("<PersistenceManager class=\"org.apache.jackrabbit.core.persistence.pool.DerbyPersistenceManager\">\n"
+                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>",
+                "<PersistenceManager class=\"org.apache.jackrabbit.core.version.FailingTruncatePersistenceManager\">\n"
+                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>");
+
+        restartWithWritesOff();
+        try {
+            versionManager().removeAllVersions();
+            fail("the TRUNCATE fails");
+        } catch (RepositoryException expected) {
+            // no row is gone
+        }
+        assertNull(readRecord());
+        assertFalse(LegacyVersioning.isRemoved());
+        // a save keeps the versioning properties, and the history stays readable
+        node = session.getNode("/a");
+        node.setProperty("p", "v");
+        session.save();
+        assertTrue(node.hasProperty("jcr:versionHistory"));
+        assertEquals(2, session.getWorkspace().getVersionManager().getVersionHistory("/a").getAllVersions().getSize());
+    }
+
+    public void testRemovalRefusesAnEmptyPrefix() throws Exception {
+        replaceInConfiguration("<param name=\"schemaObjectPrefix\" value=\"version_\"/>",
+                "<param name=\"schemaObjectPrefix\" value=\"\"/>");
+        restartWithWritesOff();
+        assertRemovalRefused("schemaObjectPrefix");
+    }
+
+    public void testRemovalRefusesExternalBinaries() throws Exception {
+        replaceInConfiguration("<param name=\"schemaObjectPrefix\" value=\"version_\"/>",
+                "<param name=\"schemaObjectPrefix\" value=\"version_\"/>\n"
+                        + "          <param name=\"externalBLOBs\" value=\"true\"/>");
+        restartWithWritesOff();
+        assertRemovalRefused("externalBLOBs");
+    }
+
     public void testUnfinishedRemovalEndsWithANewCall() throws Exception {
         Node node = addVersionableNode("a");
         session.getWorkspace().getVersionManager().checkin(node.getPath());
@@ -592,6 +656,29 @@ public class LegacyVersioningTest extends TestCase {
         session.save();
         assertTrue(node.hasProperty("jcr:baseVersion"));
         assertTrue(pm.loadReferencesTo(versionId).getReferences().contains(baseVersion));
+    }
+
+    private void assertRemovalRefused(String reason) throws Exception {
+        try {
+            versionManager().removeAllVersions();
+            fail("the removal must be refused: " + reason);
+        } catch (RepositoryException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(reason));
+        }
+        assertNull(readRecord());
+        assertFalse(LegacyVersioning.isRemoved());
+    }
+
+    /**
+     * Changes the configuration of the repository, which the next start reads.
+     */
+    private void replaceInConfiguration(String from, String to) throws Exception {
+        stop();
+        File config = new File(HOME, "repository.xml");
+        String xml = FileUtils.readFileToString(config, StandardCharsets.UTF_8);
+        assertTrue("the configuration holds " + from, xml.contains(from));
+        FileUtils.writeStringToFile(config, xml.replace(from, to), StandardCharsets.UTF_8);
+        start();
     }
 
     private void start() throws Exception {
