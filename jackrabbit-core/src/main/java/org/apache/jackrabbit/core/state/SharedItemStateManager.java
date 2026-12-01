@@ -475,7 +475,7 @@ public class SharedItemStateManager
             try {
                 cache.evictAll();
             } catch (RuntimeException evictionFailure) {
-                // the failure of the change explains the failure of the removal
+                // the failure of the change explains the failure of the eviction
                 if (failure == null) {
                     throw evictionFailure;
                 }

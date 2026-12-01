@@ -31,8 +31,8 @@ import org.slf4j.LoggerFactory;
  * <p>
  * Once the removal of the version storage starts, the repository records it in its file system.
  * The version storage counts as removed when
- * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps its record, and at each
- * startup with that record. A read of a version history or of a base version then throws
+ * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps a record that it wrote, and
+ * at each startup with that record. A read of a version history or of a base version then throws
  * {@link javax.jcr.UnsupportedRepositoryOperationException}, and a save removes the versioning
  * properties of each versionable node it writes, because their targets no longer exist.
  * <p>
@@ -112,7 +112,7 @@ public final class LegacyVersioning {
 
     /**
      * Records that the version storage counts as removed. Only the version manager calls it, when
-     * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps its record.
+     * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps a record that it wrote.
      */
     static synchronized void markRemoved() {
         removed = true;
@@ -145,8 +145,8 @@ public final class LegacyVersioning {
 
     /**
      * Returns true once the version storage counts as removed. In this JVM, that happens when
-     * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps its record. At a startup,
-     * that happens when the repository finds a record of a removal.
+     * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps a record that it wrote.
+     * At a startup, that happens when the repository finds a record of a removal.
      *
      * @return true when the version storage counts as removed
      */

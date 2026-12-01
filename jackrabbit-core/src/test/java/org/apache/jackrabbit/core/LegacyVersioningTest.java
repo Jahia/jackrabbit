@@ -708,6 +708,15 @@ public class LegacyVersioningTest extends TestCase {
         assertTrue(versionManager().isRemovalUnfinished());
     }
 
+    public void testTruncatedRecordReadsAsAnUnfinishedRemoval() throws Exception {
+        addVersionableNode("a");
+        writeRecord("STAR");
+
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertTrue(versionManager().isRemovalUnfinished());
+    }
+
     public void testFailedSaveLeavesNoCleanupInTheSession() throws Exception {
         Node node = addVersionableNode("a");
         node.setProperty("p", "v1");

@@ -9,7 +9,7 @@ import org.apache.jackrabbit.core.fs.local.LocalFileSystem;
 /**
  * A file system of the repository whose next write of the record of the removal fails. In the
  * mode {@link Failure#FULL_DISK}, the file exists and stays empty, and the write throws. In the mode
- * {@link Failure#LOST_CONNECTION}, the write creates no file and throws, and the next check of the
+ * {@link Failure#LOST_CONNECTION}, the write creates no file and throws. The next check of the
  * record throws too, so the record cannot be cleared.
  */
 public class FailingRecordFileSystem extends LocalFileSystem {

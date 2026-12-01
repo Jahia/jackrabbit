@@ -322,11 +322,13 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * skips the restore of <code>jcr:system</code>. The step empties REFS, then BUNDLE, then BINVAL,
      * and <code>jcr:system</code> is a row of BUNDLE. After an {@link Error} that follows the
      * TRUNCATE of BUNDLE, a new call refuses until a restart creates <code>jcr:system</code> again.
-     * When the record cannot be removed, the record stays, and the version storage counts as
-     * removed, as it would after a restart. A failed write of the record that no clear can undo
-     * leaves this JVM as it was, because no row was removed. A failed write over the record of a
-     * former removal leaves a record that reads as STARTED. The version storage then counts as
-     * removed, and a new call ends the removal.
+     * <p>
+     * A record that the method wrote and cannot remove stays, and the version storage counts as
+     * removed, as it would after a restart. On a first removal, a failed write of the record whose
+     * clear also fails leaves this JVM reading the storage, because no row was removed. The next
+     * start reads any record that the write left as an unfinished removal. A failed write over the
+     * record of a former removal leaves a record that reads as STARTED. The version storage then
+     * counts as removed, and a new call ends the removal.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
      * search index. It empties the caches of the version storage on this cluster node only. A
@@ -360,8 +362,8 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             AtomicBoolean changed = new AtomicBoolean();
             boolean recordWritten = false;
             try {
-                // on a first removal, the catch clears the empty record that a failed write can
-                // leave, as it clears the record after any failure before the TRUNCATE
+                // a failed write can leave an empty record. On a first removal, the catch clears
+                // it, as it clears the record after any failure before the TRUNCATE
                 removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
                 recordWritten = true;
                 removeAllContentLocked(bundlePm, changed);

@@ -58,7 +58,7 @@ final class VersionStorageRemovalRecord {
      * stop during the first write of the record leaves it empty.
      *
      * @return the recorded state, or {@link State#NONE} with no record
-     * @throws RepositoryException if the record cannot be read, or holds an unknown state
+     * @throws RepositoryException if the record cannot be read
      */
     State read() throws RepositoryException {
         try {
@@ -73,11 +73,18 @@ final class VersionStorageRemovalRecord {
                             State.STARTED, PATH);
                     return State.STARTED;
                 }
-                return State.valueOf(value);
+                try {
+                    return State.valueOf(value);
+                } catch (IllegalArgumentException e) {
+                    // a write that stopped half way leaves part of a state
+                    log.warn("The record of the removal of the version storage holds an unknown state, so it reads "
+                            + "as {}: {}", State.STARTED, PATH);
+                    return State.STARTED;
+                }
             } finally {
                 IOUtils.closeQuietly(in);
             }
-        } catch (FileSystemException | IOException | IllegalArgumentException e) {
+        } catch (FileSystemException | IOException e) {
             throw new RepositoryException("Unable to read the record of the removal of the version storage: " + PATH, e);
         }
     }
