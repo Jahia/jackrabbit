@@ -732,8 +732,8 @@ public class BundleDbPersistenceManager
      * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
      * @throws NothingRemovedException if the persistence manager is not the one of the version
-     *         storage, if externalBLOBs is true, or if the first table cannot be emptied: no row is
-     *         gone
+     *         storage, if the tables cannot be checked, if externalBLOBs is true, or if the first
+     *         table cannot be emptied: no row is gone
      * @throws ItemStateException if a later table cannot be emptied
      */
     public synchronized void removeAllContent() throws ItemStateException {
@@ -741,7 +741,13 @@ public class BundleDbPersistenceManager
             throw new IllegalStateException("not initialized");
         }
         // a workspace stores its root node, and the version storage stores the root of its versions
-        if (exists(RepositoryImpl.ROOT_NODE_ID) || !exists(RepositoryImpl.VERSION_STORAGE_NODE_ID)) {
+        boolean versionStorage;
+        try {
+            versionStorage = !exists(RepositoryImpl.ROOT_NODE_ID) && exists(RepositoryImpl.VERSION_STORAGE_NODE_ID);
+        } catch (ItemStateException e) {
+            throw new NothingRemovedException("Unable to check the tables " + schemaObjectPrefix + "*", e);
+        }
+        if (!versionStorage) {
             throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
                     + "*: the tables do not hold the version storage", null);
         }

@@ -15,14 +15,16 @@ import org.slf4j.LoggerFactory;
  * Jahia state of the JCR versioning of the repository.
  * <p>
  * The system property {@link #WRITES_PROPERTY} turns off every write of the JCR versioning. It is
- * on by default, as upstream. The repository reads it when it starts. With the writes off:
+ * on by default, as upstream. The repository reads it when it starts. A repository that recorded a
+ * removal of its version storage keeps the writes off, whatever the property says. With the writes
+ * off:
  * <ul>
  * <li>The repository creates no version history, and treats every node as checked out. A new
  * node, a new mixin and a workspace import get no <code>jcr:isCheckedOut</code>, although the node
  * type creates it automatically.</li>
  * <li>Each write of the version API does nothing: checkin, checkout, checkpoint, restore, merge,
- * the labels, the removal of a version, the configurations and the activities. At debug level,
- * the write logs a message that names the class of its caller.</li>
+ * the labels, the removal of a version, the purge of the versions, the configurations and the
+ * activities. At debug level, the write logs a message that names the class of its caller.</li>
  * <li>Until the removal of the version storage, the reads of the version API keep working, so the
  * versions written before stay readable.</li>
  * </ul>
@@ -42,7 +44,8 @@ public final class LegacyVersioning {
 
     /**
      * The system property that turns the writes of the JCR versioning off, with the value
-     * <code>false</code>. Any other value, or no value, keeps them on.
+     * <code>false</code>. Any other value, or no value, keeps them on, until a removal of the version
+     * storage. Once the repository recorded that removal, the writes stay off.
      */
     public static final String WRITES_PROPERTY = "org.apache.jackrabbit.version.writes";
 
@@ -92,21 +95,23 @@ public final class LegacyVersioning {
         owner = manager;
         disabled = "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
         removed = storageRemoved;
+        if (removed && !disabled) {
+            // a write would create a version history that no read reaches
+            log.warn("The version storage is removed, so the writes of the JCR versioning stay disabled, although "
+                    + WRITES_PROPERTY + " does not say false");
+            disabled = true;
+        }
         if (disabled) {
             log.info("The writes of the JCR versioning are disabled");
         }
         if (removed) {
             log.info("The version storage is removed");
-            if (!disabled) {
-                log.warn("The version storage is removed, but the writes of the JCR versioning are on: set "
-                        + WRITES_PROPERTY + " to false");
-            }
         }
     }
 
     /**
-     * Records that the removal of the version storage started. Only the version manager calls it,
-     * after it recorded the removal in the file system of the repository.
+     * Records that the version storage counts as removed. Only the version manager calls it, once
+     * the removal changed a table, or once it failed after its first TRUNCATE.
      */
     static synchronized void markRemoved() {
         removed = true;
@@ -137,10 +142,12 @@ public final class LegacyVersioning {
     }
 
     /**
-     * Returns true once the removal of the version storage started, in this JVM or before a
-     * restart. The version storage then keeps no version, or fewer and fewer of them.
+     * Returns true once the version storage counts as removed. In this JVM, that happens once the
+     * removal changed a table, or once it failed after its first TRUNCATE. At a startup, that
+     * happens when the repository finds a record of a removal. The version storage then keeps no
+     * version, or only part of them.
      *
-     * @return true when the repository recorded the removal
+     * @return true when the version storage counts as removed
      */
     public static boolean isRemoved() {
         return removed;

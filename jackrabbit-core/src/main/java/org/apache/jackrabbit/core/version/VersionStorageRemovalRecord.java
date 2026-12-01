@@ -11,6 +11,8 @@ import org.apache.commons.io.IOUtils;
 import org.apache.jackrabbit.core.fs.FileSystem;
 import org.apache.jackrabbit.core.fs.FileSystemException;
 import org.apache.jackrabbit.core.fs.FileSystemResource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The record of the removal of the version storage, in the file system of the repository. The
@@ -19,6 +21,8 @@ import org.apache.jackrabbit.core.fs.FileSystemResource;
  * node shares.
  */
 final class VersionStorageRemovalRecord {
+
+    private static final Logger log = LoggerFactory.getLogger(VersionStorageRemovalRecord.class);
 
     /**
      * The state of the removal.
@@ -50,7 +54,8 @@ final class VersionStorageRemovalRecord {
     }
 
     /**
-     * Reads the state of the removal.
+     * Reads the state of the removal. An empty record reads as {@link State#STARTED}, because a
+     * stop during the first write of the record leaves it empty.
      *
      * @return the recorded state, or {@link State#NONE} with no record
      * @throws RepositoryException if the record cannot be read, or holds an unknown state
@@ -63,6 +68,11 @@ final class VersionStorageRemovalRecord {
             InputStream in = resource.getInputStream();
             try {
                 String value = IOUtils.toString(in, StandardCharsets.US_ASCII).trim();
+                if (value.isEmpty()) {
+                    log.warn("The record of the removal of the version storage is empty, so it reads as {}: {}",
+                            State.STARTED, PATH);
+                    return State.STARTED;
+                }
                 return State.valueOf(value);
             } finally {
                 IOUtils.closeQuietly(in);

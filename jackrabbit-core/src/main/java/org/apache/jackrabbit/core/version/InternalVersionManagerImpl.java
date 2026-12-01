@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.jcr.InvalidItemStateException;
 import javax.jcr.PropertyType;
@@ -313,8 +314,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * <p>
      * Before the first change, the method records in the file system of the repository that the
      * removal started, so a restart reads the version storage as removed. A removal that fails or
-     * stops after its first TRUNCATE keeps that record, and a new call ends it. A first removal whose
-     * first TRUNCATE fails removes nothing, so it removes the record and leaves the storage readable.
+     * stops after its first TRUNCATE keeps that record, and a new call ends it. A first removal that
+     * fails before its first TRUNCATE empties a table removes nothing. It then removes the record and
+     * leaves the storage readable.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
      * search index. It empties the caches of the version storage on this cluster node only. A
@@ -346,12 +348,19 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             // the record comes first: a removal that stops half way leaves a removed version storage
             VersionStorageRemovalRecord.State before = removalRecord.read();
             removalRecord.write(VersionStorageRemovalRecord.State.STARTED);
+            AtomicBoolean changed = new AtomicBoolean();
             try {
-                removeAllContentLocked(bundlePm);
-            } catch (RepositoryException e) {
-                if (before == VersionStorageRemovalRecord.State.NONE && removedNothing(e)) {
+                removeAllContentLocked(bundlePm, changed);
+            } catch (RepositoryException | RuntimeException | Error e) {
+                if (before == VersionStorageRemovalRecord.State.NONE && !changed.get()) {
                     // every row remains, so the version storage is as it was
-                    removalRecord.clear();
+                    try {
+                        removalRecord.clear();
+                    } catch (RepositoryException clearFailure) {
+                        // the record stays, so this JVM reads the storage as a restart would
+                        e.addSuppressed(clearFailure);
+                        LegacyVersioning.markRemoved();
+                    }
                 } else {
                     LegacyVersioning.markRemoved();
                 }
@@ -403,18 +412,18 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         return bundlePm;
     }
 
-    private static boolean removedNothing(RepositoryException e) {
-        return e.getCause() instanceof BundleDbPersistenceManager.NothingRemovedException;
-    }
-
     private static String normalizePrefix(String prefix) {
         return prefix == null ? "" : prefix.trim().toUpperCase(Locale.ENGLISH);
     }
 
     /**
      * Removes every version under the write lock of the versioning, which the caller holds.
+     *
+     * @param changed set to true once the TRUNCATE step may have removed a row. It stays false on a
+     *        failure before that step, and on a {@link BundleDbPersistenceManager.NothingRemovedException}.
      */
-    private void removeAllContentLocked(final BundleDbPersistenceManager bundlePm) throws RepositoryException {
+    private void removeAllContentLocked(final BundleDbPersistenceManager bundlePm, final AtomicBoolean changed)
+            throws RepositoryException {
         boolean done = false;
         RepositoryException failure = null;
         try {
@@ -426,8 +435,16 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     Recovery recovery = new Recovery();
                     try {
                         bundlePm.removeAllContent();
-                    } catch (ItemStateException e) {
+                        changed.set(true);
+                    } catch (BundleDbPersistenceManager.NothingRemovedException e) {
                         recovery.fail(e);
+                    } catch (ItemStateException e) {
+                        changed.set(true);
+                        recovery.fail(e);
+                    } catch (RuntimeException e) {
+                        // a failure that names no step may follow a TRUNCATE
+                        changed.set(true);
+                        recovery.fail(new ItemStateException("Unable to remove the versions", e));
                     }
                     // jcr:system and the roots come back even when the removal fails half way,
                     // each step on its own
@@ -576,6 +593,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * item-reading listeners in the observation thread.
      */
     public NodeId createActivity(Session session, final String title) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("createActivity")) {
+            return null;
+        }
         NodeStateEx state = (NodeStateEx)
                 escFactory.doSourced((SessionImpl) session, new SourcedTarget() {
             public Object run() throws RepositoryException {
@@ -593,6 +613,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      */
     public void removeActivity(Session session, final NodeId nodeId)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeActivity")) {
+            return;
+        }
         escFactory.doSourced((SessionImpl) session, new SourcedTarget() {
             public Object run() throws RepositoryException {
                 InternalActivityImpl act = (InternalActivityImpl) getItem(nodeId);
@@ -738,6 +761,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     public int[] purgeVersions(final Session session, final List<InternalVersionHistory> histories)
             throws VersionException, RepositoryException {
         final int[] counts = new int[] { 0, 0 };
+        if (LegacyVersioning.skipsWrite("purgeVersions")) {
+            return counts;
+        }
         escFactory.doSourced((SessionImpl) session, new SourcedTarget() {
             public Object run() throws RepositoryException {
                 int[] result = internalPurgeVersions(histories);
@@ -763,6 +789,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * @since Jahia 6.6.1.6
      */
     public int purgeUnusedVersions(SessionImpl session, final List<NodeId> unusedVersions) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("purgeUnusedVersions")) {
+            return 0;
+        }
         final int count = (Integer) escFactory.doSourced((SessionImpl) session, new SourcedTarget() {
             public Object run() throws RepositoryException {
                 return Integer.valueOf(internalPurgeUnusedVersions(unusedVersions));
@@ -782,6 +811,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                               final InternalVersionHistory history,
                               final Name name)
             throws VersionException, RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersion")) {
+            return;
+        }
 
         if (!history.hasVersion(name)) {
             throw new VersionException("Version with name " + name.toString()
@@ -803,6 +835,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * item-reading listeners in the observation thread.
      */
     public void removeVersionHistory(Session session, final InternalVersionHistory history) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersionHistory")) {
+            return;
+        }
         escFactory.doSourced((SessionImpl) session, new SourcedTarget() {
             public Object run() throws RepositoryException {
                 internalRemoveVersionHistory((InternalVersionHistoryImpl) history);
@@ -822,6 +857,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                                            final Name version, final Name label,
                                            final boolean move)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("setVersionLabel")) {
+            return null;
+        }
 
         return (InternalVersion)
                 escFactory.doSourced((SessionImpl) session, new SourcedTarget() {

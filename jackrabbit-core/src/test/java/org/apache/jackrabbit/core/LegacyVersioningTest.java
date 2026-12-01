@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.UUID;
 
 import javax.jcr.ImportUUIDBehavior;
@@ -17,6 +18,7 @@ import javax.jcr.Session;
 import javax.jcr.SimpleCredentials;
 import javax.jcr.UnsupportedRepositoryOperationException;
 import javax.jcr.Value;
+import javax.jcr.nodetype.ConstraintViolationException;
 import javax.jcr.nodetype.NodeTypeManager;
 import javax.jcr.nodetype.NodeTypeTemplate;
 import javax.jcr.version.Version;
@@ -33,11 +35,18 @@ import org.apache.jackrabbit.core.id.NodeId;
 import org.apache.jackrabbit.core.id.PropertyId;
 import org.apache.jackrabbit.core.persistence.IterablePersistenceManager;
 import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
+import org.apache.jackrabbit.core.state.ChangeLog;
 import org.apache.jackrabbit.core.state.ItemStateException;
+import org.apache.jackrabbit.core.version.FailingTruncatePersistenceManager;
+import org.apache.jackrabbit.core.version.InternalVersionHistory;
+import org.apache.jackrabbit.core.version.InternalVersionManager;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
+import org.apache.jackrabbit.core.version.InternalXAVersionManager;
 import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.core.version.VersionHistoryImpl;
+import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.commons.name.NameConstants;
+import org.apache.jackrabbit.spi.commons.name.NameFactoryImpl;
 
 /**
  * Tests the Jahia parameter that turns off the writes of the JCR versioning, and the removal of the
@@ -70,6 +79,7 @@ public class LegacyVersioningTest extends TestCase {
             stop();
         } finally {
             System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
+            FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.FIRST_TRUNCATE);
             FileUtils.deleteDirectory(HOME);
             super.tearDown();
         }
@@ -329,10 +339,7 @@ public class LegacyVersioningTest extends TestCase {
     public void testFailedFirstTruncateLeavesTheStorageAsItWas() throws Exception {
         Node node = addVersionableNode("a");
         session.getWorkspace().getVersionManager().checkin(node.getPath());
-        replaceInConfiguration("<PersistenceManager class=\"org.apache.jackrabbit.core.persistence.pool.DerbyPersistenceManager\">\n"
-                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>",
-                "<PersistenceManager class=\"org.apache.jackrabbit.core.version.FailingTruncatePersistenceManager\">\n"
-                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>");
+        useFailingPersistenceManager();
 
         restartWithWritesOff();
         try {
@@ -341,10 +348,197 @@ public class LegacyVersioningTest extends TestCase {
         } catch (RepositoryException expected) {
             // no row is gone
         }
+        assertStorageAsItWas();
+    }
+
+    public void testFailedReadBeforeTheTruncateLeavesTheStorageAsItWas() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        useFailingPersistenceManager();
+
+        restartWithWritesOff();
+        FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.LOAD_BEFORE_TRUNCATE);
+        try {
+            versionManager().removeAllVersions();
+            fail("the read of jcr:system fails");
+        } catch (RepositoryException expected) {
+            // no TRUNCATE ran
+        } finally {
+            FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.FIRST_TRUNCATE);
+        }
+        assertStorageAsItWas();
+    }
+
+    public void testRuntimeFailureBeforeTheTruncateLeavesTheStorageAsItWas() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        useFailingPersistenceManager();
+
+        restartWithWritesOff();
+        FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.RUNTIME_BEFORE_TRUNCATE);
+        try {
+            versionManager().removeAllVersions();
+            fail("the read of jcr:system fails");
+        } catch (IllegalStateException expected) {
+            // no TRUNCATE ran
+        } finally {
+            FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.FIRST_TRUNCATE);
+        }
+        assertStorageAsItWas();
+    }
+
+    public void testRemovalThatFailsAfterItsFirstTruncateStaysUnfinished() throws Exception {
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkin(node.getPath());
+        useFailingPersistenceManager();
+
+        restartWithWritesOff();
+        FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.SECOND_TRUNCATE);
+        try {
+            versionManager().removeAllVersions();
+            fail("the second TRUNCATE fails");
+        } catch (RepositoryException expected) {
+            // the first table is empty
+        }
+        assertEquals("STARTED", readRecord());
+        assertTrue(LegacyVersioning.isRemoved());
+        assertTrue(versionManager().isRemovalUnfinished());
+
+        // a restart still reads the version storage as removed
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertTrue(versionManager().isRemovalUnfinished());
+        // jcr:system came back after the failure
+        assertTrue(versionManager().getPersistenceManager().exists(RepositoryImpl.SYSTEM_ROOT_NODE_ID));
+    }
+
+    public void testRemovalRefusesAMissingSystemNode() throws Exception {
+        addVersionableNode("a");
+        restartWithWritesOff();
+        BundleDbPersistenceManager pm = (BundleDbPersistenceManager) versionManager().getPersistenceManager();
+        ChangeLog changes = new ChangeLog();
+        changes.deleted(pm.load(RepositoryImpl.SYSTEM_ROOT_NODE_ID));
+        pm.store(changes);
+
+        assertRemovalRefused("jcr:system is missing");
+    }
+
+    public void testRemovalRefusesAnotherLocking() throws Exception {
+        replaceInConfiguration("<param name=\"schemaObjectPrefix\" value=\"version_\"/>\n        </PersistenceManager>",
+                "<param name=\"schemaObjectPrefix\" value=\"version_\"/>\n        </PersistenceManager>\n"
+                        + "        <ISMLocking class=\"org.apache.jackrabbit.core.state.FineGrainedISMLocking\"/>");
+        restartWithWritesOff();
+        assertRemovalRefused("locking");
+    }
+
+    public void testRemovalRefusesAnotherPersistenceManager() throws Exception {
+        replaceInConfiguration("<PersistenceManager class=\"org.apache.jackrabbit.core.persistence.pool.DerbyPersistenceManager\">\n"
+                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>\n"
+                        + "          <param name=\"schemaObjectPrefix\" value=\"version_\"/>",
+                "<PersistenceManager class=\"org.apache.jackrabbit.core.persistence.mem.InMemBundlePersistenceManager\">\n"
+                        + "          <param name=\"persistent\" value=\"false\"/>");
+        restartWithWritesOff();
+        assertRemovalRefused("Unsupported persistence manager");
+    }
+
+    public void testPurgeAndRemovalOfAVersionDoNothing() throws Exception {
+        Node node = addVersionableNode("a");
+        VersionManager vm = session.getWorkspace().getVersionManager();
+        vm.checkin(node.getPath());
+        vm.checkout(node.getPath());
+        vm.checkin(node.getPath());
+        NodeId historyId = NodeId.valueOf(vm.getVersionHistory("/a").getIdentifier());
+
+        restartWithWritesOff();
+        InternalVersionManager ivm = ((SessionImpl) session).getInternalVersionManager();
+        InternalVersionHistory history = ivm.getVersionHistory(historyId);
+        Name first = NameFactoryImpl.getInstance().create("", "1.0");
+        Name label = NameFactoryImpl.getInstance().create("", "label");
+
+        // the purges of Jahia, through the version manager of the session and of the repository
+        InternalXAVersionManager xaVm = (InternalXAVersionManager) ivm;
+        assertEquals(0, xaVm.purgeVersions(session, Collections.singletonList(history))[0]);
+        assertEquals(0, xaVm.purgeUnusedVersions((SessionImpl) session, Collections.singletonList(
+                history.getVersion(first).getId())));
+        assertEquals(0, versionManager().purgeVersions(session, Collections.singletonList(history))[1]);
+        assertEquals(0, versionManager().purgeUnusedVersions((SessionImpl) session, Collections.singletonList(
+                history.getVersion(first).getId())));
+        ivm.removeVersion(session, history, first);
+        assertNull(ivm.setVersionLabel(session, history, first, label, false));
+        ivm.removeVersionHistory(session, history);
+        assertNull(ivm.createActivity(session, "activity"));
+
+        Session fresh = login();
+        try {
+            VersionHistory readable = fresh.getWorkspace().getVersionManager().getVersionHistory("/a");
+            // the root version and two versions
+            assertEquals(3, readable.getAllVersions().getSize());
+            assertFalse(readable.hasVersionLabel("label"));
+        } finally {
+            fresh.logout();
+        }
+    }
+
+    public void testWritesStayOffAfterTheRemoval() throws Exception {
+        addVersionableNode("a");
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
+
+        stop();
+        System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
+        start();
+        assertTrue(LegacyVersioning.isDisabled());
+        Node node = addVersionableNode("b");
+        assertNoVersioningProperty(node);
+        assertFalse(session.getNode("/jcr:system/jcr:versionStorage").hasNodes());
+    }
+
+    public void testEmptyRecordReadsAsAnUnfinishedRemoval() throws Exception {
+        addVersionableNode("a");
+        writeRecord("");
+
+        restartWithWritesOff();
+        assertTrue(LegacyVersioning.isRemoved());
+        assertTrue(versionManager().isRemovalUnfinished());
+    }
+
+    public void testFailedSaveLeavesNoCleanupInTheSession() throws Exception {
+        Node node = addVersionableNode("a");
+        node.setProperty("p", "v1");
+        node.addNode("sub", "nt:unstructured");
+        session.save();
+
+        restartWithWritesOff();
+        versionManager().removeAllVersions();
+
+        // the property of the node is the only change on /a, and the file lacks its mandatory content
+        node = session.getNode("/a");
+        node.setProperty("p", "v2");
+        node.getNode("sub").addNode("f", "nt:file");
+        try {
+            node.save();
+            fail("the file lacks jcr:content");
+        } catch (ConstraintViolationException expected) {
+            // the validation fails after the cleanup
+        }
+        assertTrue(node.hasProperty("jcr:versionHistory"));
+        assertTrue(node.hasProperty("jcr:baseVersion"));
+        assertFalse(node.isModified());
+        assertTrue(node.getProperty("p").isModified());
+
+        // the next save cleans the node
+        node.getNode("sub/f").remove();
+        node.save();
+        assertFalse(session.hasPendingChanges());
+        assertNoVersioningProperty(node);
+        assertEquals("v2", node.getProperty("p").getString());
+    }
+
+    private void assertStorageAsItWas() throws Exception {
         assertNull(readRecord());
         assertFalse(LegacyVersioning.isRemoved());
         // a save keeps the versioning properties, and the history stays readable
-        node = session.getNode("/a");
+        Node node = session.getNode("/a");
         node.setProperty("p", "v");
         session.save();
         assertTrue(node.hasProperty("jcr:versionHistory"));
@@ -667,6 +861,16 @@ public class LegacyVersioningTest extends TestCase {
         }
         assertNull(readRecord());
         assertFalse(LegacyVersioning.isRemoved());
+    }
+
+    /**
+     * Replaces the persistence manager of the version storage with one whose removal fails.
+     */
+    private void useFailingPersistenceManager() throws Exception {
+        replaceInConfiguration("<PersistenceManager class=\"org.apache.jackrabbit.core.persistence.pool.DerbyPersistenceManager\">\n"
+                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>",
+                "<PersistenceManager class=\"org.apache.jackrabbit.core.version.FailingTruncatePersistenceManager\">\n"
+                        + "          <param name=\"url\" value=\"jdbc:derby:${rep.home}/version/db;create=true\"/>");
     }
 
     /**

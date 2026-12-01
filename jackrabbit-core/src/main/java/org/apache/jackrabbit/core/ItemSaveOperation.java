@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -106,12 +107,20 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
         // nodes it writes, before it collects the removed states. Until then, the migration of the
         // histories reads them.
         Set<ItemId> cleanedOnly = Collections.emptySet();
+        VersioningCleanup cleanup = null;
         if (LegacyVersioning.isRemoved()) {
             Set<ItemId> dirtyIds = new HashSet<ItemId>();
             for (ItemState itemState : dirty) {
                 dirtyIds.add(itemState.getId());
             }
-            Set<ItemId> cleaned = removeVersioningProperties(context, dirty);
+            cleanup = new VersioningCleanup();
+            Set<ItemId> cleaned = cleanup.nodeIds;
+            try {
+                removeVersioningProperties(context, dirty, cleanup);
+            } catch (RepositoryException | RuntimeException e) {
+                cleanup.undo(stateMgr, dirtyIds, e);
+                throw e;
+            }
             if (!cleaned.isEmpty()) {
                 dirty = getTransientStatesOrLogout(context);
                 // the saved item itself may only now be transient, and this.state still contains its
@@ -128,6 +137,26 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                 cleanedOnly.removeAll(dirtyIds);
             }
         }
+
+        try {
+            return save(context, dirty, cleanedOnly);
+        } catch (RepositoryException | RuntimeException e) {
+            // a failed save leaves no change that the caller did not make
+            if (cleanup != null) {
+                Set<ItemId> changedByCaller = new HashSet<ItemId>(cleanup.nodeIds);
+                changedByCaller.removeAll(cleanedOnly);
+                cleanup.undo(stateMgr, changedByCaller, e);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Saves the given transient states. The cleanup of the versioning properties ran before.
+     */
+    private Object save(SessionContext context, Collection<ItemState> dirty, Set<ItemId> cleanedOnly)
+            throws RepositoryException {
+        SessionItemStateManager stateMgr = context.getItemStateManager();
 
         /**
          * build list of transient descendants in the attic
@@ -888,10 +917,10 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
      * touch: a transient node, or the parent of a transient property. The version storage is
      * removed, so the targets of these properties no longer exist.
      *
-     * @return the ids of the nodes that lost a property
+     * @param cleanup records each removed property, so that a failed save undoes the cleanup
      */
-    private Set<ItemId> removeVersioningProperties(
-            SessionContext context, Iterable<ItemState> states)
+    private void removeVersioningProperties(
+            SessionContext context, Iterable<ItemState> states, VersioningCleanup cleanup)
             throws RepositoryException {
         ItemManager itemMgr = context.getItemManager();
         Set<NodeId> nodeIds = new LinkedHashSet<NodeId>();
@@ -904,7 +933,6 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
             }
         }
         SessionItemStateManager stateMgr = context.getItemStateManager();
-        Set<ItemId> cleaned = new HashSet<ItemId>();
         for (NodeId id : nodeIds) {
             NodeState nodeState;
             try {
@@ -930,7 +958,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                     // the save of another session removed the property already: drop its name,
                     // and the merge of the node states accepts the change
                     ((NodeState) node.getOrCreateTransientItemState()).removePropertyName(name);
-                    cleaned.add(id);
+                    cleanup.removed(id, name);
                     continue;
                 }
                 PropertyImpl prop = (PropertyImpl) itemMgr.getItem(propId);
@@ -941,10 +969,68 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                     continue;
                 }
                 node.removeChildProperty(name);
-                cleaned.add(id);
+                cleanup.removed(id, name);
             }
         }
-        return cleaned;
+    }
+
+    /**
+     * The versioning properties that a save removed, node by node.
+     */
+    private static final class VersioningCleanup {
+
+        private final Map<NodeId, Set<Name>> removedNames = new LinkedHashMap<NodeId, Set<Name>>();
+
+        /**
+         * The ids of the nodes that lost a property.
+         */
+        private final Set<ItemId> nodeIds = new HashSet<ItemId>();
+
+        void removed(NodeId id, Name name) {
+            Set<Name> names = removedNames.get(id);
+            if (names == null) {
+                names = new LinkedHashSet<Name>();
+                removedNames.put(id, names);
+            }
+            names.add(name);
+            nodeIds.add(id);
+        }
+
+        /**
+         * Brings the removed properties back, after a failed save. A node that the caller did not
+         * change loses its transient state. A node that the caller changed keeps the changes of the
+         * caller.
+         *
+         * @param stateMgr the item state manager of the session
+         * @param changedByCaller the ids of the nodes that the caller changed
+         * @param failure the failure of the save, which keeps a failure of the undo
+         */
+        void undo(SessionItemStateManager stateMgr, Set<ItemId> changedByCaller, Throwable failure) {
+            for (Map.Entry<NodeId, Set<Name>> entry : removedNames.entrySet()) {
+                NodeId id = entry.getKey();
+                try {
+                    for (Name name : entry.getValue()) {
+                        PropertyId propId = new PropertyId(id, name);
+                        if (stateMgr.hasTransientItemStateInAttic(propId)) {
+                            stateMgr.disposeTransientItemStateInAttic(stateMgr.getAttic().getItemState(propId));
+                        }
+                    }
+                    if (!stateMgr.hasTransientItemState(id)) {
+                        continue;
+                    }
+                    NodeState nodeState = (NodeState) stateMgr.getTransientItemState(id);
+                    if (changedByCaller.contains(id)) {
+                        for (Name name : entry.getValue()) {
+                            nodeState.addPropertyName(name);
+                        }
+                    } else {
+                        stateMgr.disposeTransientItemState(nodeState);
+                    }
+                } catch (ItemStateException | RuntimeException e) {
+                    failure.addSuppressed(e);
+                }
+            }
+        }
     }
 
     private static boolean hasVersioningPropertyName(NodeState nodeState) {
