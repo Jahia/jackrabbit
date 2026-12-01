@@ -30,6 +30,7 @@ import junit.framework.TestCase;
 
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
+import org.apache.jackrabbit.api.JackrabbitWorkspace;
 import org.apache.jackrabbit.core.config.RepositoryConfig;
 import org.apache.jackrabbit.core.fs.FileSystemResource;
 import org.apache.jackrabbit.core.id.NodeId;
@@ -424,7 +425,7 @@ public class LegacyVersioningTest extends TestCase {
             versionManager().removeAllVersions();
             fail("an error follows the first TRUNCATE");
         } catch (LinkageError expected) {
-            // the table of the bundles is empty
+            // the table of the references is empty
         }
         assertEquals("STARTED", readRecord());
         assertTrue(LegacyVersioning.isRemoved());
@@ -432,6 +433,34 @@ public class LegacyVersioningTest extends TestCase {
         restartWithWritesOff();
         assertTrue(LegacyVersioning.isRemoved());
         assertTrue(versionManager().isRemovalUnfinished());
+    }
+
+    public void testSaveAfterARemovalThatFailedAfterItsFirstTruncate() throws Exception {
+        // a node of two workspaces shares one version history, so its references are counted twice
+        Node node = addVersionableNode("a");
+        session.getWorkspace().getVersionManager().checkpoint(node.getPath());
+        ((JackrabbitWorkspace) session.getWorkspace()).createWorkspace("second");
+        Session second = repository.login(new SimpleCredentials("admin", "admin".toCharArray()), "second");
+        try {
+            second.getWorkspace().clone("default", "/a", "/a", false);
+        } finally {
+            second.logout();
+        }
+        useFailingPersistenceManager();
+
+        restartWithWritesOff();
+        FailingTruncatePersistenceManager.fail(FailingTruncatePersistenceManager.Failure.SECOND_TRUNCATE);
+        try {
+            versionManager().removeAllVersions();
+            fail("the second TRUNCATE fails");
+        } catch (RepositoryException expected) {
+            // the first table is empty
+        }
+
+        Node edited = session.getNode("/a");
+        edited.setProperty("p", "edited");
+        session.save();
+        assertNoVersioningProperty(session.getNode("/a"));
     }
 
     public void testFailedUpdateLeavesNoCleanupInTheSession() throws Exception {

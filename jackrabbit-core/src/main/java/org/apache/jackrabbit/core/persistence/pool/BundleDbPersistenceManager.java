@@ -755,14 +755,13 @@ public class BundleDbPersistenceManager
             throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true", null);
         }
         try {
-            // BUNDLE first: a bundle never remains without its binaries
+            // REFS first: no reference remains whose target bundle is gone. BUNDLE before BINVAL:
+            // a bundle never remains without its binaries.
             boolean first = true;
-            for (String table : new String[] {"BUNDLE", "REFS", "BINVAL"}) {
+            for (String table : new String[] {"REFS", "BUNDLE", "BINVAL"}) {
                 String name = schemaObjectPrefix + table;
                 try {
-                    // A TRUNCATE takes a short time whatever the size of the table. A DELETE would
-                    // block this persistence manager until it ends.
-                    conHelper.exec("truncate table " + name);
+                    truncate(name);
                 } catch (SQLException e) {
                     throw first ? new NothingRemovedException("Unable to truncate " + name, e)
                             : new ItemStateException("Unable to truncate " + name, e);
@@ -772,6 +771,17 @@ public class BundleDbPersistenceManager
         } finally {
             evictAllBundles();
         }
+    }
+
+    /**
+     * Empties one table of {@link #removeAllContent()}. A TRUNCATE takes a short time whatever the
+     * size of the table. A DELETE would block this persistence manager until it ends.
+     *
+     * @param name the name of the table
+     * @throws SQLException if the table cannot be emptied
+     */
+    protected void truncate(String name) throws SQLException {
+        conHelper.exec("truncate table " + name);
     }
 
     /**

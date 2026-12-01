@@ -52,21 +52,29 @@ public class FailingTruncatePersistenceManager extends DerbyPersistenceManager {
         return super.load(id);
     }
 
+    private int truncates;
+
     @Override
     public synchronized void removeAllContent() throws ItemStateException {
-        if (failure != Failure.SECOND_TRUNCATE && failure != Failure.ERROR_AFTER_FIRST_TRUNCATE) {
-            throw new NothingRemovedException("The test refuses the TRUNCATE", null);
+        truncates = 0;
+        super.removeAllContent();
+    }
+
+    /**
+     * Runs the TRUNCATE of the real removal, and fails at the step that the test chose.
+     */
+    @Override
+    protected void truncate(String name) throws SQLException {
+        truncates++;
+        if (truncates == 1 && failure == Failure.FIRST_TRUNCATE) {
+            throw new SQLException("The test refuses the TRUNCATE of " + name);
         }
-        try {
-            conHelper.exec("truncate table " + schemaObjectPrefix + "BUNDLE");
-        } catch (SQLException e) {
-            throw new ItemStateException("Unable to truncate the bundles", e);
-        } finally {
-            evictAllBundles();
+        if (truncates == 2 && failure == Failure.SECOND_TRUNCATE) {
+            throw new SQLException("The test refuses the TRUNCATE of " + name);
         }
-        if (failure == Failure.ERROR_AFTER_FIRST_TRUNCATE) {
-            throw new LinkageError("The test breaks the driver after the TRUNCATE of the bundles");
+        if (truncates == 2 && failure == Failure.ERROR_AFTER_FIRST_TRUNCATE) {
+            throw new LinkageError("The test breaks the driver before the TRUNCATE of " + name);
         }
-        throw new ItemStateException("The test refuses the TRUNCATE of the references");
+        super.truncate(name);
     }
 }
