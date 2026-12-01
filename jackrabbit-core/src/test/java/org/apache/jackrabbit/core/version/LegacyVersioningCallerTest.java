@@ -3,7 +3,7 @@ package org.apache.jackrabbit.core.version;
 import junit.framework.TestCase;
 
 /**
- * Tests the class that the warning of a skipped write names as its caller.
+ * Tests the class that the debug message of a skipped write names as its caller.
  */
 public class LegacyVersioningCallerTest extends TestCase {
 

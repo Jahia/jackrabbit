@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.QPropertyDefinition;
@@ -21,9 +20,9 @@ import org.slf4j.LoggerFactory;
  * <li>The repository creates no version history, and treats every node as checked out. A new
  * node, a new mixin and a workspace import get no <code>jcr:isCheckedOut</code>, although the node
  * type creates it automatically.</li>
- * <li>Each write of the version API does nothing and logs a warning that names the class of its
- * caller: checkin, checkout, checkpoint, restore, merge, the labels, the removal of a
- * version, the configurations and the activities.</li>
+ * <li>Each write of the version API does nothing: checkin, checkout, checkpoint, restore, merge,
+ * the labels, the removal of a version, the configurations and the activities. At debug level,
+ * the write logs a message that names the class of its caller.</li>
  * <li>Until the removal of the version storage, the reads of the version API keep working, so the
  * versions written before stay readable.</li>
  * </ul>
@@ -79,12 +78,6 @@ public final class LegacyVersioning {
      */
     private static Object owner;
 
-    /**
-     * The pairs of an operation and a caller class that logged a warning already. Later calls log
-     * at debug level, so a caller in a loop does not flood the log.
-     */
-    private static final Set<String> warned = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
-
     private LegacyVersioning() {
     }
 
@@ -132,7 +125,6 @@ public final class LegacyVersioning {
         owner = null;
         disabled = false;
         removed = false;
-        warned.clear();
     }
 
     /**
@@ -181,8 +173,7 @@ public final class LegacyVersioning {
 
     /**
      * Returns true when the writes are off, so that the caller skips the given write of the version
-     * API. It then logs a warning that names the class of the caller. A warning appears once for
-     * each pair of an operation and a caller class, and the later calls log at debug level.
+     * API. At debug level, it then logs a message that names the class of the caller.
      *
      * @param operation the name of the skipped operation, for the message
      * @return true when the caller must skip the write
@@ -191,11 +182,8 @@ public final class LegacyVersioning {
         if (!disabled) {
             return false;
         }
-        String caller = findCaller();
-        if (warned.add(operation + '@' + caller)) {
-            log.warn("The writes of the JCR versioning are disabled: {} does nothing. Caller: {}", operation, caller);
-        } else if (log.isDebugEnabled()) {
-            log.debug("The writes of the JCR versioning are disabled: {} does nothing. Caller: {}", operation, caller);
+        if (log.isDebugEnabled()) {
+            log.debug("The writes of the JCR versioning are disabled: {} does nothing. Caller: {}", operation, findCaller());
         }
         return true;
     }
