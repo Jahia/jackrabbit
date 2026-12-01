@@ -44,7 +44,6 @@ import org.apache.jackrabbit.spi.Path;
 import org.apache.jackrabbit.spi.QPropertyDefinition;
 import org.apache.jackrabbit.spi.QItemDefinition;
 import org.apache.jackrabbit.spi.QNodeDefinition;
-import org.apache.jackrabbit.spi.commons.name.NameConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -188,8 +187,7 @@ public class ItemValidator {
         // mandatory properties
         for (QPropertyDefinition pd : entPrimaryAndMixins.getMandatoryPropDefs()) {
             if ((LegacyVersioning.isDisabled() || LegacyVersioning.isRemoved())
-                    && (NameConstants.MIX_VERSIONABLE.equals(pd.getDeclaringNodeType())
-                    || NameConstants.MIX_SIMPLE_VERSIONABLE.equals(pd.getDeclaringNodeType()))) {
+                    && LegacyVersioning.isVersioningProperty(pd)) {
                 // a node written with the writes off, or saved after the removal, keeps no versioning property
                 continue;
             }

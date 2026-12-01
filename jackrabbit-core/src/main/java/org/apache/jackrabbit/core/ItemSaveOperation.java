@@ -114,7 +114,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                 dirtyIds.add(itemState.getId());
             }
             cleanup = new VersioningCleanup();
-            Set<ItemId> cleaned = cleanup.nodeIds;
+            Set<NodeId> cleaned = cleanup.removedNames.keySet();
             try {
                 removeVersioningProperties(context, dirty, cleanup);
             } catch (RepositoryException | RuntimeException e) {
@@ -143,7 +143,7 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
         } catch (RepositoryException | RuntimeException e) {
             // a failed save leaves no change that the caller did not make
             if (cleanup != null) {
-                Set<ItemId> changedByCaller = new HashSet<ItemId>(cleanup.nodeIds);
+                Set<ItemId> changedByCaller = new HashSet<ItemId>(cleanup.removedNames.keySet());
                 changedByCaller.removeAll(cleanedOnly);
                 cleanup.undo(stateMgr, changedByCaller, e);
             }
@@ -981,11 +981,6 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
 
         private final Map<NodeId, Set<Name>> removedNames = new LinkedHashMap<NodeId, Set<Name>>();
 
-        /**
-         * The ids of the nodes that lost a property.
-         */
-        private final Set<ItemId> nodeIds = new HashSet<ItemId>();
-
         void removed(NodeId id, Name name) {
             Set<Name> names = removedNames.get(id);
             if (names == null) {
@@ -993,7 +988,6 @@ class ItemSaveOperation implements SessionWriteOperation<Object> {
                 removedNames.put(id, names);
             }
             names.add(name);
-            nodeIds.add(id);
         }
 
         /**
