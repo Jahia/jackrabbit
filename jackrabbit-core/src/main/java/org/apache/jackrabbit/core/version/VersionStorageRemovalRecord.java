@@ -77,7 +77,7 @@ final class VersionStorageRemovalRecord {
                     return State.valueOf(value);
                 } catch (IllegalArgumentException e) {
                     // a write that stopped half way leaves part of a state
-                    log.warn("The record of the removal of the version storage holds an unknown state, so it reads "
+                    log.warn("The record of the removal of the version storage contains an unknown state, so it reads "
                             + "as {}: {}", State.STARTED, PATH);
                     return State.STARTED;
                 }

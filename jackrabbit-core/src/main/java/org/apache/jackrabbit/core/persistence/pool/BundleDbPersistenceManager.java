@@ -749,7 +749,7 @@ public class BundleDbPersistenceManager
         }
         if (!versionStorage) {
             throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
-                    + "*: the tables do not hold the version storage", null);
+                    + "*: the tables do not contain the version storage", null);
         }
         if (!useDbBlobStore()) {
             throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true", null);
