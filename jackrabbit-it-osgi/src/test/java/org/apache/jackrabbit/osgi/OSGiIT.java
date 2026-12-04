@@ -66,6 +66,7 @@ public class OSGiIT {
                 mavenBundle("org.apache.felix", "org.apache.felix.fileinstall", "3.2.6"),
                 mavenBundle("org.slf4j", "slf4j-api", "1.7.36"),
                 mavenBundle("commons-logging", "commons-logging", "1.2"),
+                mavenBundle("org.apache.tika", "tika-core", "2.4.1"),
                 mavenBundle("ch.qos.logback", "logback-core", "1.2.13"),
                 mavenBundle("ch.qos.logback", "logback-classic", "1.2.13"),
                 frameworkProperty("repository.home").value("target"),
