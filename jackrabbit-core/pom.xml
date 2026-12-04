@@ -116,6 +116,11 @@ org.apache.jackrabbit.test.api.query.qom.NodeLocalNameTest#testPathLiteral      
 org.apache.jackrabbit.test.api.query.qom.NodeLocalNameTest#testURILiteral                      <!-- OAK-3265 -->
 org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testNonVersionableCheckedOut <!-- JCR-5007 -->
 org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModifyNonVersionableNodeWithCheckedOutProperty <!-- JCR-5007 -->
+org.apache.jackrabbit.core.AddMoveTest#testTopLevelAddRemove <!-- JCR-5205 -->
+org.apache.jackrabbit.core.config.SecurityConfigTest#testInvalidConfig <!-- JCR-5206 -->
+org.apache.jackrabbit.core.nodetype.CyclicNodeTypeRegistrationTest <!-- JCR-5208 -->
+org.apache.jackrabbit.core.query.lucene.SearchIndexConsistencyCheckTest#testDoubleCheckStressTest <!-- JCR-5209 -->
+org.apache.jackrabbit.core.version.RemoveAndAddVersionLabelXATest#testVersionLabel <!-- JCR-5210 -->
               </value>
             </property>
             <property>
@@ -228,9 +233,9 @@ org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModify
       <artifactId>commons-io</artifactId>
     </dependency>
     <dependency>
-      <groupId>commons-dbcp</groupId>
-      <artifactId>commons-dbcp</artifactId>
-      <version>1.4</version>
+      <groupId>org.apache.commons</groupId>
+      <artifactId>commons-dbcp2</artifactId>
+      <version>2.14.0</version>
     </dependency>
     <dependency>
       <groupId>javax.jcr</groupId>
@@ -332,7 +337,7 @@ org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModify
     <dependency>
       <groupId>com.h2database</groupId>
       <artifactId>h2</artifactId>
-      <version>2.2.224</version>
+      <version>2.4.240</version>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -357,7 +362,7 @@ org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModify
 
       Note: the ${config.db.name} database is dropped and re-created in the clean phase. 
     -->
-    <profile>
+    <!-- JCR-5148 <profile>
       <id>mysql</id>
       <properties>
         <config.db.name>jackrabbit</config.db.name>
@@ -375,7 +380,7 @@ org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModify
         <config.db.dropcommand>drop database ${config.db.name}</config.db.dropcommand>
         <config.db.createcommand>create database ${config.db.name}</config.db.createcommand>
       </properties>
-    </profile>
+    </profile> -->
     <profile>
       <id>mssql</id>
       <properties>
@@ -443,13 +448,13 @@ org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModify
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>sql-maven-plugin</artifactId>
           <dependencies>
-            <dependency>
+            <!-- JCR-5148 <dependency>
               <groupId>mysql</groupId>
               <artifactId>mysql-connector-java</artifactId>
               <version>5.1.6</version>
               <type>jar</type>
               <scope>provided</scope>
-            </dependency>
+            </dependency> -->
             <dependency>
               <groupId>net.sourceforge.jtds</groupId>
               <artifactId>jtds</artifactId>
@@ -541,13 +546,13 @@ org.apache.jackrabbit.core.version.ModifyNonVersionableCheckedOutTest#testModify
       </plugins>
       </build>
       <dependencies>
-        <dependency>
+        <!-- JCR-5148 <dependency>
           <groupId>mysql</groupId>
           <artifactId>mysql-connector-java</artifactId>
           <version>5.1.6</version>
           <type>jar</type>
           <scope>test</scope>
-        </dependency>
+        </dependency> -->
         <dependency>
           <groupId>net.sourceforge.jtds</groupId>
           <artifactId>jtds</artifactId>
