@@ -832,7 +832,7 @@ public class LegacyVersioningTest extends TestCase {
             workspacePm.removeAllContent();
             fail("the TRUNCATE must be refused on the tables of a workspace");
         } catch (ItemStateException expected) {
-            // the tables hold the root node of the workspace
+            // the tables contain the root node of the workspace
         }
         Session fresh = login();
         try {
@@ -1095,7 +1095,7 @@ public class LegacyVersioningTest extends TestCase {
         stop();
         File config = new File(HOME, "repository.xml");
         String xml = FileUtils.readFileToString(config, StandardCharsets.UTF_8);
-        assertTrue("the configuration holds " + from, xml.contains(from));
+        assertTrue("the configuration contains " + from, xml.contains(from));
         FileUtils.writeStringToFile(config, xml.replace(from, to), StandardCharsets.UTF_8);
         start();
     }

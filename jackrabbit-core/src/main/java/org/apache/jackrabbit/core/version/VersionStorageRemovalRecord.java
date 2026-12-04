@@ -55,9 +55,11 @@ final class VersionStorageRemovalRecord {
 
     /**
      * Reads the state of the removal. An empty record reads as {@link State#STARTED}, because a
-     * stop during the first write of the record leaves it empty.
+     * stop during the first write of the record leaves it empty. A record with an unknown state,
+     * such as a truncated write, reads as {@link State#STARTED} too.
      *
-     * @return the recorded state, or {@link State#NONE} with no record
+     * @return the recorded state, {@link State#STARTED} for an empty or unknown record, or
+     *         {@link State#NONE} with no record
      * @throws RepositoryException if the record cannot be read
      */
     State read() throws RepositoryException {
