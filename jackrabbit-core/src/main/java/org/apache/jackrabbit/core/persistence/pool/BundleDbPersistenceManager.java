@@ -731,25 +731,31 @@ public class BundleDbPersistenceManager
      * The database account needs the privilege to truncate the tables: their ownership, or DROP on
      * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
-     * @throws NothingRemovedException if the persistence manager is not the one of the version
-     *         storage, if the tables cannot be checked, if externalBLOBs is true, or if the first
+     * @throws NothingRemovedException if the persistence manager is not initialized, if it is not the one of the
+     *         version storage, if the tables cannot be checked, if externalBLOBs is true, or if the first
      *         table cannot be emptied: no row is gone
      * @throws ItemStateException if a later table cannot be emptied
      */
     public synchronized void removeAllContent() throws ItemStateException {
         if (!initialized) {
-            throw new IllegalStateException("not initialized");
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: not initialized", null);
         }
         // a workspace stores its root node, and the version storage stores the root of its versions
-        boolean versionStorage;
+        boolean workspaceRoot;
+        boolean versionStorageRoot;
         try {
-            versionStorage = !exists(RepositoryImpl.ROOT_NODE_ID) && exists(RepositoryImpl.VERSION_STORAGE_NODE_ID);
+            workspaceRoot = exists(RepositoryImpl.ROOT_NODE_ID);
+            versionStorageRoot = !workspaceRoot && exists(RepositoryImpl.VERSION_STORAGE_NODE_ID);
         } catch (ItemStateException e) {
             throw new NothingRemovedException("Unable to check the tables " + schemaObjectPrefix + "*", e);
         }
-        if (!versionStorage) {
+        if (workspaceRoot) {
             throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
-                    + "*: the tables do not contain the version storage", null);
+                    + "*: the tables contain the root node of a workspace", null);
+        }
+        if (!versionStorageRoot) {
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
+                    + "*: the tables contain no root of the version storage", null);
         }
         if (!useDbBlobStore()) {
             throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true", null);
