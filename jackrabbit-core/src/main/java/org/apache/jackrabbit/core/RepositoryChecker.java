@@ -45,6 +45,7 @@ import org.apache.jackrabbit.core.version.InternalVersion;
 import org.apache.jackrabbit.core.version.InternalVersionHistory;
 import org.apache.jackrabbit.core.version.InternalVersionManagerImpl;
 import org.apache.jackrabbit.core.version.VersionHistoryInfo;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.NameFactory;
 import org.apache.jackrabbit.spi.commons.name.NameFactoryImpl;
@@ -97,6 +98,11 @@ class RepositoryChecker {
     public void check(NodeId id, boolean recurse, boolean fixImmediately)
             throws RepositoryException {
 
+        if (LegacyVersioning.isDisabled()) {
+            // the checker repairs version histories only, and a node keeps its mix:versionable
+            log.info("RepositoryChecker skipped: the writes of the JCR versioning are disabled");
+            return;
+        }
         log.info("Starting RepositoryChecker");
 
         startTime = System.currentTimeMillis();

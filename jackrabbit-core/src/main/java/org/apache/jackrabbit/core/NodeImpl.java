@@ -84,6 +84,7 @@ import org.apache.jackrabbit.core.id.ItemId;
 import org.apache.jackrabbit.core.id.NodeId;
 import org.apache.jackrabbit.core.id.PropertyId;
 import org.apache.jackrabbit.core.nodetype.EffectiveNodeType;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.core.nodetype.NodeTypeConflictException;
 import org.apache.jackrabbit.core.nodetype.NodeTypeImpl;
 import org.apache.jackrabbit.core.nodetype.NodeTypeManagerImpl;
@@ -543,6 +544,10 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
         // add 'auto-create' properties defined in node type
         for (PropertyDefinition aPda : nodeType.getAutoCreatedPropertyDefinitions()) {
             PropertyDefinitionImpl pd = (PropertyDefinitionImpl) aPda;
+            if (LegacyVersioning.skipsAutoCreated(pd.unwrap())) {
+                // with the writes of the versioning off, a node gets no versioning property
+                continue;
+            }
             node.createChildProperty(pd.unwrap().getName(), pd.getRequiredType(), pd);
         }
 
@@ -2846,7 +2851,7 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
         // try shortcut first:
         // if current node is 'new' we can safely consider it checked-out since
         // otherwise it would had been impossible to add it in the first place
-        if (isNew()) {
+        if (isNew() || LegacyVersioning.isDisabled()) {
             return true;
         }
 
@@ -3434,7 +3439,8 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                 if (def.definesNode()) {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
-                } else {
+                } else if (!LegacyVersioning.skipsAutoCreated((QPropertyDefinition) def)) {
+                    // with the writes of the versioning off, a node gets no versioning property
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
                 }
@@ -3894,7 +3900,8 @@ public class NodeImpl extends ItemImpl implements Node, JackrabbitNode {
                 if (def.definesNode()) {
                     NodeDefinitionImpl ndi = ntMgr.getNodeDefinition((QNodeDefinition) def);
                     createChildNode(def.getName(), (NodeTypeImpl) ndi.getDefaultPrimaryType(), null);
-                } else {
+                } else if (!LegacyVersioning.skipsAutoCreated((QPropertyDefinition) def)) {
+                    // with the writes of the versioning off, a node gets no versioning property
                     PropertyDefinitionImpl pdi = ntMgr.getPropertyDefinition((QPropertyDefinition) def);
                     createChildProperty(pdi.unwrap().getName(), pdi.getRequiredType(), pdi);
                 }

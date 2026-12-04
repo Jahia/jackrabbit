@@ -167,6 +167,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
      */
     public void addVersionLabel(String versionName, String label, boolean move)
             throws VersionException, RepositoryException {
+        if (LegacyVersioning.skipsWrite("addVersionLabel")) {
+            return;
+        }
         try {
             // check permissions
             checkVersionManagementPermission();
@@ -183,6 +186,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
      * @see javax.jcr.version.VersionHistory#removeVersionLabel(String)
      */
     public void removeVersionLabel(String label) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersionLabel")) {
+            return;
+        }
         try {
             // check permissions
             checkVersionManagementPermission();
@@ -256,6 +262,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
     public void removeVersion(String versionName)
             throws UnsupportedRepositoryOperationException, VersionException,
             RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersion")) {
+            return;
+        }
         try {
             // check permissions
             checkVersionManagementPermission();
@@ -274,6 +283,9 @@ public class VersionHistoryImpl extends NodeImpl implements VersionHistory {
      * @throws RepositoryException if an error occurs.
      */
     public void removeVersionHistory() throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersionHistory")) {
+            return;
+        }
         checkVersionManagementPermission();
         InternalVersionManager internalVersionManager =
                 sessionContext.getSessionImpl().getInternalVersionManager();

@@ -32,6 +32,7 @@ import org.apache.jackrabbit.core.observation.EventStateCollectionFactory;
 import org.apache.jackrabbit.core.persistence.CachingPersistenceManager;
 import org.apache.jackrabbit.core.persistence.PersistenceManager;
 import org.apache.jackrabbit.core.value.InternalValue;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.core.virtual.VirtualItemStateProvider;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.QNodeDefinition;
@@ -454,6 +455,44 @@ public class SharedItemStateManager
     }
 
     //-------------------------------------------------< misc. public methods >
+    /**
+     * Runs a change of the persistence manager under the write lock of this manager, then evicts
+     * every item state from its cache. No reader can cache a state that the change removed. The
+     * change can hold the write lock for as long as it runs, so only a subclass calls it.
+     *
+     * @param change the change of the persistence manager
+     * @throws ItemStateException if the lock cannot be acquired, or if the change fails
+     */
+    protected void changeAndEvictAll(Change change) throws ItemStateException {
+        ISMLocking.WriteLock lock = acquireWriteLock(null);
+        Throwable failure = null;
+        try {
+            change.run();
+        } catch (ItemStateException | RuntimeException | Error e) {
+            failure = e;
+            throw e;
+        } finally {
+            try {
+                cache.evictAll();
+            } catch (RuntimeException evictionFailure) {
+                // the failure of the change explains the failure of the eviction
+                if (failure == null) {
+                    throw evictionFailure;
+                }
+                failure.addSuppressed(evictionFailure);
+            } finally {
+                lock.release();
+            }
+        }
+    }
+
+    /**
+     * A change of the persistence manager that {@link #changeAndEvictAll(Change)} runs.
+     */
+    public interface Change {
+        void run() throws ItemStateException;
+    }
+
     /**
      * Disposes this <code>SharedItemStateManager</code> and frees resources.
      */
@@ -996,6 +1035,29 @@ public class SharedItemStateManager
             }
         }
 
+        /**
+         * Returns true for a versioning property that points to an item of a virtual item provider,
+         * such as the version storage, once the writes
+         * of the JCR versioning are off. No caller changes a version any more, so the save
+         * keeps none for this property. The rows that exist stay until the removal of the version
+         * storage. Only a target in a virtual item provider counts, such as the version storage. A
+         * property of the same name that points to the workspace, or to no item, keeps its references.
+         */
+        private boolean isLegacyVersioningReference(PropertyId id, NodeId target) {
+            return LegacyVersioning.isDisabled()
+                    && LegacyVersioning.VERSION_STORAGE_REFERENCES.contains(id.getName())
+                    && isVirtualItem(target);
+        }
+
+        private boolean isVirtualItem(NodeId target) {
+            for (VirtualItemStateProvider provider : virtualProviders) {
+                if (provider.hasItemState(target)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         private void addReferences(PropertyState property) throws ItemStateException {
             if (property.getType() == PropertyType.REFERENCE) {
                 InternalValue[] values = property.getValues();
@@ -1007,6 +1069,9 @@ public class SharedItemStateManager
 
         private void addReference(PropertyId id, NodeId target)
                 throws ItemStateException {
+            if (isLegacyVersioningReference(id, target)) {
+                return;
+            }
             if (virtualProvider == null
                     || !virtualProvider.hasNodeReferences(target)) {
                 // get or create the references instance
@@ -1041,6 +1106,9 @@ public class SharedItemStateManager
 
         private void removeReference(PropertyId id, NodeId target)
                 throws ItemStateException {
+            if (isLegacyVersioningReference(id, target)) {
+                return;
+            }
             if (virtualProvider == null
                     || !virtualProvider.hasNodeReferences(target)) {
                 // either get node references from change log or load from

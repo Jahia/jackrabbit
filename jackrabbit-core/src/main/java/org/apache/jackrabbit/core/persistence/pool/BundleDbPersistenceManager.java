@@ -35,6 +35,7 @@ import javax.jcr.RepositoryException;
 import javax.sql.DataSource;
 
 import org.apache.commons.io.IOUtils;
+import org.apache.jackrabbit.core.RepositoryImpl;
 import org.apache.jackrabbit.core.fs.FileSystem;
 import org.apache.jackrabbit.core.fs.FileSystemResource;
 import org.apache.jackrabbit.core.fs.local.LocalFileSystem;
@@ -704,6 +705,89 @@ public class BundleDbPersistenceManager
     protected CloseableBLOBStore createDBBlobStore(PMContext context)
             throws Exception {
         return new DbBlobStore();
+    }
+
+    /**
+     * The failure of {@link #removeAllContent()} before its first change: every row remains.
+     */
+    public static class NothingRemovedException extends ItemStateException {
+
+        private static final long serialVersionUID = 1L;
+
+        public NothingRemovedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Removes every row of the tables of this persistence manager with a TRUNCATE, and empties its
+     * bundle cache. Only the version manager calls it, on the persistence manager of the version
+     * storage. The item state managers above it keep their own caches.
+     * <p>
+     * The method refuses a persistence manager that stores the root node of a workspace, or no root
+     * of the version storage, so it never empties the tables of a workspace. It also refuses
+     * binaries outside the database, because the table of the binaries is then absent.
+     * <p>
+     * The database account needs the privilege to truncate the tables: their ownership, or DROP on
+     * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
+     *
+     * @throws NothingRemovedException when no row is gone. The persistence manager is not initialized,
+     *         or is not the one of the version storage. The tables cannot be checked, externalBLOBs
+     *         is true, or the first table cannot be emptied.
+     * @throws ItemStateException if a later table cannot be emptied
+     */
+    public synchronized void removeAllContent() throws ItemStateException {
+        if (!initialized) {
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: not initialized", null);
+        }
+        // a workspace stores its root node, and the version storage stores the root of its versions
+        boolean workspaceRoot;
+        boolean versionStorageRoot;
+        try {
+            workspaceRoot = exists(RepositoryImpl.ROOT_NODE_ID);
+            versionStorageRoot = !workspaceRoot && exists(RepositoryImpl.VERSION_STORAGE_NODE_ID);
+        } catch (ItemStateException e) {
+            throw new NothingRemovedException("Unable to check the tables " + schemaObjectPrefix + "*", e);
+        }
+        if (workspaceRoot) {
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
+                    + "*: the tables contain the root node of a workspace", null);
+        }
+        if (!versionStorageRoot) {
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix
+                    + "*: the tables contain no root of the version storage", null);
+        }
+        if (!useDbBlobStore()) {
+            throw new NothingRemovedException("Refused to empty " + schemaObjectPrefix + "*: externalBLOBs is true", null);
+        }
+        try {
+            // REFS first: no reference remains whose target bundle is gone. BUNDLE before BINVAL:
+            // a bundle never remains without its binaries.
+            boolean first = true;
+            for (String table : new String[] {"REFS", "BUNDLE", "BINVAL"}) {
+                String name = schemaObjectPrefix + table;
+                try {
+                    truncate(name);
+                } catch (SQLException e) {
+                    throw first ? new NothingRemovedException("Unable to truncate " + name, e)
+                            : new ItemStateException("Unable to truncate " + name, e);
+                }
+                first = false;
+            }
+        } finally {
+            evictAllBundles();
+        }
+    }
+
+    /**
+     * Empties one table of {@link #removeAllContent()}. A TRUNCATE takes a short time whatever the
+     * size of the table. A DELETE would block this persistence manager until it ends.
+     *
+     * @param name the name of the table
+     * @throws SQLException if the table cannot be emptied
+     */
+    protected void truncate(String name) throws SQLException {
+        conHelper.exec("truncate table " + name);
     }
 
     /**

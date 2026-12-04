@@ -527,7 +527,8 @@ public class RepositoryImpl extends AbstractRepository
                 ACTIVITIES_NODE_ID,
                 context.getItemStateCacheFactory(),
                 ismLocking,
-                context.getNodeIdFactory());
+                context.getNodeIdFactory(),
+                context);
     }
 
     /**

@@ -182,6 +182,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
      */
     public NodeId createActivity(Session session, String title)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("createActivity")) {
+            return null;
+        }
         if (isInXA()) {
             NodeStateEx state = internalCreateActivity(title);
             InternalActivityImpl activity =
@@ -198,6 +201,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
      */
     public void removeActivity(Session session, NodeId nodeId)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeActivity")) {
+            return;
+        }
 
         if (isInXA()) {
             InternalActivityImpl act = (InternalActivityImpl) getItem(nodeId);
@@ -259,6 +265,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
      */
     public int[] purgeVersions(final Session session, final List<InternalVersionHistory> histories)
             throws VersionException, RepositoryException {
+        if (LegacyVersioning.skipsWrite("purgeVersions")) {
+            return new int[] {0, 0};
+        }
         return isInXA() ? internalPurgeVersions(histories) : vMgr.purgeVersions(session, histories);
     }
     
@@ -275,6 +284,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
      * @since Jahia 6.6.1.6
      */
     public int purgeUnusedVersions(SessionImpl session, List<NodeId> unusedVersions) throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("purgeUnusedVersions")) {
+            return 0;
+        }
         return isInXA() ? internalPurgeUnusedVersions(unusedVersions) : vMgr.purgeUnusedVersions(session,
                 unusedVersions);
     }
@@ -285,6 +297,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
     public void removeVersion(Session session, InternalVersionHistory history,
                               Name versionName)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersion")) {
+            return;
+        }
         if (isInXA()) {
             internalRemoveVersion((InternalVersionHistoryImpl) history, versionName);
         } else {
@@ -297,6 +312,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
      */
     public void removeVersionHistory(Session session, InternalVersionHistory history)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("removeVersionHistory")) {
+            return;
+        }
         if (isInXA()) {
             internalRemoveVersionHistory((InternalVersionHistoryImpl) history);
         } else {
@@ -312,6 +330,9 @@ public class InternalXAVersionManager extends InternalVersionManagerBase
                                            Name version,
                                            Name label, boolean move)
             throws RepositoryException {
+        if (LegacyVersioning.skipsWrite("setVersionLabel")) {
+            return null;
+        }
 
         if (isInXA()) {
             return setVersionLabel((InternalVersionHistoryImpl) history,

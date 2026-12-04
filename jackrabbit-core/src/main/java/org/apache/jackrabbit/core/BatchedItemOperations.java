@@ -57,6 +57,7 @@ import org.apache.jackrabbit.core.util.ReferenceChangeTracker;
 import org.apache.jackrabbit.core.value.InternalValue;
 import org.apache.jackrabbit.core.version.VersionHistoryInfo;
 import org.apache.jackrabbit.core.version.InternalVersionManager;
+import org.apache.jackrabbit.core.version.LegacyVersioning;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.Path;
 import org.apache.jackrabbit.spi.QPropertyDefinition;
@@ -1132,6 +1133,10 @@ public class BatchedItemOperations extends ItemValidator {
 
         // add 'auto-create' properties defined in node type
         for (QPropertyDefinition pd : ent.getAutoCreatePropDefs()) {
+            if (LegacyVersioning.skipsAutoCreated(pd)) {
+                // with the writes of the versioning off, a node gets no versioning property, an imported node included
+                continue;
+            }
             createPropertyState(node, pd.getName(), pd.getRequiredType(), pd);
         }
 
@@ -1366,6 +1371,9 @@ public class BatchedItemOperations extends ItemValidator {
          * but also verify that node.isNodeType("mix:versionable")==true;
          * this would have a negative impact on performance though...
          */
+        if (LegacyVersioning.isDisabled()) {
+            return;
+        }
         NodeState nodeState = getNodeState(nodePath);
         while (!nodeState.hasPropertyName(NameConstants.JCR_ISCHECKEDOUT)) {
             if (nodePath.denotesRoot()) {
@@ -1733,7 +1741,8 @@ public class BatchedItemOperations extends ItemValidator {
             }
             // init version history if needed
             VersionHistoryInfo history = null;
-            if (versionable && flag == COPY) {
+            boolean versioningDisabled = LegacyVersioning.isDisabled();
+            if (versionable && flag == COPY && !versioningDisabled) {
                 NodeId copiedFrom = null;
                 if (fullVersionable) {
                     // base version of copied versionable node is reference value of
@@ -1767,6 +1776,10 @@ public class BatchedItemOperations extends ItemValidator {
                         srcChildState.isMultiValued());
                 if (NameConstants.MIX_LOCKABLE.equals(def.getDeclaringNodeType())) {
                     // skip properties defined by mix:lockable
+                    continue;
+                }
+                if (versioningDisabled && LegacyVersioning.isVersioningProperty(def)) {
+                    // the copy or the clone carries no versioning property
                     continue;
                 }
 
