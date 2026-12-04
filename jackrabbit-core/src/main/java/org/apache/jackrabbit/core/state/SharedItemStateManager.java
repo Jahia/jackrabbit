@@ -1036,7 +1036,8 @@ public class SharedItemStateManager
         }
 
         /**
-         * Returns true for a versioning property that points to the version storage once the writes
+         * Returns true for a versioning property that points to an item of a virtual item provider,
+         * such as the version storage, once the writes
          * of the JCR versioning are off. No caller changes a version any more, so the save
          * keeps none for this property. The rows that exist stay until the removal of the version
          * storage. Only a target in a virtual item provider counts, such as the version storage. A

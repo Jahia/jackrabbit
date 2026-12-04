@@ -731,9 +731,9 @@ public class BundleDbPersistenceManager
      * The database account needs the privilege to truncate the tables: their ownership, or DROP on
      * MySQL and ALTER on SQL Server. Jahia creates its tables with its own account.
      *
-     * @throws NothingRemovedException if the persistence manager is not initialized, if it is not the one of the
-     *         version storage, if the tables cannot be checked, if externalBLOBs is true, or if the first
-     *         table cannot be emptied: no row is gone
+     * @throws NothingRemovedException when no row is gone. The persistence manager is not initialized,
+     *         or is not the one of the version storage. The tables cannot be checked, externalBLOBs
+     *         is true, or the first table cannot be emptied.
      * @throws ItemStateException if a later table cannot be emptied
      */
     public synchronized void removeAllContent() throws ItemStateException {

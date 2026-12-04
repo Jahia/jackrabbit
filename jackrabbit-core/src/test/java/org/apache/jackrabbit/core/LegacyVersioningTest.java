@@ -831,8 +831,8 @@ public class LegacyVersioningTest extends TestCase {
         try {
             workspacePm.removeAllContent();
             fail("the TRUNCATE must be refused on the tables of a workspace");
-        } catch (ItemStateException expected) {
-            // the tables contain the root node of the workspace
+        } catch (BundleDbPersistenceManager.NothingRemovedException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("the root node of a workspace"));
         }
         Session fresh = login();
         try {

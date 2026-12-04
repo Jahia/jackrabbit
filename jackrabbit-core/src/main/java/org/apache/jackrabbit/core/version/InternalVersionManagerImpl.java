@@ -315,8 +315,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * <p>
      * Before the first change, the method records in the file system of the repository that the
      * removal started, so a restart reads the version storage as removed. A first removal removes
-     * the record and leaves the storage readable in two cases only: it fails before the TRUNCATE
-     * step starts, or its first TRUNCATE removes nothing. Any other failure keeps the record, a
+     * the record and leaves the storage readable when no row is gone: it fails before the TRUNCATE
+     * step starts, the persistence manager refuses the tables or is closed, or its first TRUNCATE
+     * removes nothing. Any other failure keeps the record, a
      * runtime exception or an {@link Error} of the TRUNCATE step included. The version storage then
      * counts as removed, and a new call ends the removal. An {@link Error} of the TRUNCATE step also
      * skips the restore of <code>jcr:system</code>. The step empties REFS, then BUNDLE, then BINVAL,
