@@ -16,6 +16,7 @@
  */
 package org.apache.jackrabbit.spi.commons.privilege;
 
+import org.apache.jackrabbit.commons.xml.XMLFactories;
 import org.apache.jackrabbit.spi.Name;
 import org.apache.jackrabbit.spi.NameFactory;
 import org.apache.jackrabbit.spi.PrivilegeDefinition;
@@ -105,15 +106,7 @@ class PrivilegeXmlHandler implements PrivilegeHandler {
     /**
      * Constant for <code>DocumentBuilderFactory</code>.
      */
-    private static DocumentBuilderFactory DOCUMENT_BUILDER_FACTORY = createFactory();
-
-    private static DocumentBuilderFactory createFactory() {
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        factory.setNamespaceAware(true);
-        factory.setIgnoringComments(false);
-        factory.setIgnoringElementContentWhitespace(true);
-        return factory;
-    }
+    private static DocumentBuilderFactory DOCUMENT_BUILDER_FACTORY = XMLFactories.safeDocumentBuilderFactory();
 
     /**
      * Constant for <code>TransformerFactory</code>
@@ -279,6 +272,8 @@ class PrivilegeXmlHandler implements PrivilegeHandler {
      */
     private static DocumentBuilder createDocumentBuilder() throws ParserConfigurationException {
         DocumentBuilder builder = DOCUMENT_BUILDER_FACTORY.newDocumentBuilder();
+        // defense in depth: entity resolver that will break any document on purpose
+        builder.setEntityResolver(XMLFactories.nonResolvingEntityResolver());
         builder.setErrorHandler(new DefaultHandler());
         return builder;
     }
