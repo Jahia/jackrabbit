@@ -96,19 +96,21 @@ public final class LegacyVersioning {
      */
     static synchronized void configure(Object manager, boolean storageRemoved) {
         owner = manager;
-        apply(storageRemoved);
+        apply(storageRemoved, false);
     }
 
     /**
      * Takes the state of the version storage that another cluster node recorded after the start of
-     * this one. It changes nothing once the repository closed.
+     * this one. It never turns the writes on again, because a save that runs beside this call can
+     * already have removed the versioning properties of its nodes. It changes nothing once the
+     * repository closed.
      *
      * @param manager the version manager of the repository
      * @param storageRemoved true when the repository recorded the removal of the version storage
      */
     static synchronized void follow(Object manager, boolean storageRemoved) {
         if (isOwner(manager)) {
-            apply(storageRemoved);
+            apply(storageRemoved, disabled);
         }
     }
 
@@ -122,8 +124,8 @@ public final class LegacyVersioning {
         return manager == owner;
     }
 
-    private static void apply(boolean storageRemoved) {
-        boolean writesOff = "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
+    private static void apply(boolean storageRemoved, boolean keepWritesOff) {
+        boolean writesOff = keepWritesOff || "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
         if (storageRemoved && !writesOff) {
             // a write would create a version history that no read reaches
             log.warn("The version storage is removed, so the writes of the JCR versioning stay disabled, although "

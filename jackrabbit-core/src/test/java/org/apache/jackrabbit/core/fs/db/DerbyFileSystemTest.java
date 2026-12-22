@@ -18,9 +18,11 @@ package org.apache.jackrabbit.core.fs.db;
 
 import java.io.File;
 
+import org.apache.commons.dbcp2.BasicDataSource;
 import org.apache.commons.io.FileUtils;
 import org.apache.jackrabbit.core.fs.AbstractFileSystemTest;
 import org.apache.jackrabbit.core.fs.FileSystem;
+import org.apache.jackrabbit.core.fs.FileSystemException;
 import org.apache.jackrabbit.core.util.db.ConnectionFactory;
 
 /**
@@ -32,8 +34,10 @@ public class DerbyFileSystemTest extends AbstractFileSystemTest {
 
     private File file;
 
+    private DerbyFileSystem filesystem;
+
     protected FileSystem getFileSystem() {
-        DerbyFileSystem filesystem = new DerbyFileSystem();
+        filesystem = new DerbyFileSystem();
         filesystem.setConnectionFactory(conFac);
         filesystem.setUrl("jdbc:derby:" + file.getPath() + ";create=true");
         return filesystem;
@@ -44,6 +48,18 @@ public class DerbyFileSystemTest extends AbstractFileSystemTest {
         file.delete();
         conFac = new ConnectionFactory();
         super.setUp();
+    }
+
+    public void testReadOfAMissingFileReturnsItsConnection() throws Exception {
+        try {
+            filesystem.getInputStream("/missing");
+            fail("the file does not exist");
+        } catch (FileSystemException expected) {
+            // the read finds no row
+        }
+        BasicDataSource dataSource = (BasicDataSource) conFac.getDataSource(filesystem.getDriver(),
+                filesystem.getUrl(), filesystem.getUser(), filesystem.getPassword());
+        assertEquals(0, dataSource.getNumActive());
     }
 
     protected void tearDown() throws Exception {

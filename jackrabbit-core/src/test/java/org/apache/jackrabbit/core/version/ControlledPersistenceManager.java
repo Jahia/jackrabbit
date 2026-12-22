@@ -26,6 +26,15 @@ public class ControlledPersistenceManager extends H2PersistenceManager {
     }
 
     /**
+     * Returns true until an eviction fails on the request of the test.
+     *
+     * @return true when the next eviction fails
+     */
+    public static boolean isFailurePending() {
+        return failNext;
+    }
+
+    /**
      * Runs the action once, before the next check of a node. The first check of a version manager
      * comes from its constructor.
      *

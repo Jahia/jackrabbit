@@ -660,6 +660,7 @@ public abstract class DatabaseFileSystem implements FileSystem {
                         selectDataSQL, new Object[]{parentDir, name}, false, 0);
 
                 if (!rs.next()) {
+                    DbUtility.close(rs);
                     throw new FileSystemException("no such file: " + filePath);
                 }
                 InputStream in = rs.getBinaryStream(1);

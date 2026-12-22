@@ -159,7 +159,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         }
     }
 
-    public void testWritesFollowTheParameterAgainAfterACancelledRemoval() throws Exception {
+    public void testWritesStayOffUntilTheNextStartAfterACancelledRemoval() throws Exception {
         System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
         writeRecord("STARTED");
         follower = start("follower");
@@ -168,6 +168,10 @@ public class VersionStorageRemovalFollowTest extends TestCase {
 
         follower.getInternalVersionManager().followRemoval();
 
+        assertFalse(LegacyVersioning.isRemoved());
+        assertTrue(LegacyVersioning.isDisabled());
+        stop(follower);
+        follower = start("follower");
         assertFalse(LegacyVersioning.isDisabled());
     }
 
@@ -175,7 +179,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         follower = start("follower");
         removeOnTheOtherNode();
         System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
-        LegacyVersioning.follow(follower.getInternalVersionManager(), false);
+        LegacyVersioning.configure(follower.getInternalVersionManager(), false);
         assertFalse(LegacyVersioning.isDisabled());
 
         follower.getInternalVersionManager().followRemoval();
@@ -345,6 +349,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
             Thread.sleep(50);
         }
         assertTrue("the loop did not follow the removal", LegacyVersioning.isRemoved());
+        assertFalse("no eviction failed", ControlledPersistenceManager.isFailurePending());
     }
 
     /**
