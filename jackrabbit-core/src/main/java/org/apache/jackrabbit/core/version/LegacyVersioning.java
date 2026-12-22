@@ -94,14 +94,42 @@ public final class LegacyVersioning {
      */
     static synchronized void configure(Object manager, boolean storageRemoved) {
         owner = manager;
-        disabled = "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
-        removed = storageRemoved;
-        if (removed && !disabled) {
+        apply(storageRemoved);
+    }
+
+    /**
+     * Takes the state of the version storage that another cluster node recorded after the start of
+     * this one. It changes nothing once the repository closed.
+     *
+     * @param manager the version manager of the repository
+     * @param storageRemoved true when the repository recorded the removal of the version storage
+     */
+    static synchronized void follow(Object manager, boolean storageRemoved) {
+        if (isOwner(manager)) {
+            apply(storageRemoved);
+        }
+    }
+
+    /**
+     * Returns true from the start of the repository of the given version manager until it closes.
+     *
+     * @param manager the version manager of a repository
+     * @return true when that repository configured the state
+     */
+    static synchronized boolean isOwner(Object manager) {
+        return manager == owner;
+    }
+
+    private static void apply(boolean storageRemoved) {
+        boolean writesOff = "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
+        if (storageRemoved && !writesOff) {
             // a write would create a version history that no read reaches
             log.warn("The version storage is removed, so the writes of the JCR versioning stay disabled, although "
                     + WRITES_PROPERTY + " does not say false");
-            disabled = true;
+            writesOff = true;
         }
+        disabled = writesOff;
+        removed = storageRemoved;
         if (disabled) {
             log.info("The writes of the JCR versioning are disabled");
         }
@@ -146,7 +174,9 @@ public final class LegacyVersioning {
     /**
      * Returns true once the version storage counts as removed. In this JVM, that happens when
      * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps a record that it wrote.
-     * At a startup, that happens when the repository finds a record of a removal.
+     * At a startup, that happens when the repository finds a record of a removal. On another cluster
+     * node, that happens when {@link InternalVersionManagerImpl#followRemoval()} finds a removal that
+     * ended.
      *
      * @return true when the version storage counts as removed
      */

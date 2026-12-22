@@ -154,6 +154,11 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
     private final VersionStorageRemovalRecord removalRecord;
 
     /**
+     * True once no cache of this version manager can contain a version that a removal deleted.
+     */
+    private volatile boolean removalFollowed;
+
+    /**
      * Map of returned items. this is kept for invalidating
      */
     private final Map<ItemId, InternalVersionItem> versionItems =
@@ -220,6 +225,11 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             this.repositoryContext = repositoryContext;
             this.removalRecord = repositoryContext == null
                     ? null : new VersionStorageRemovalRecord(repositoryContext.getFileSystem());
+            // before the first read of the version storage, so a removal that ends after this line
+            // leaves removalFollowed to false
+            VersionStorageRemovalRecord.State recorded = removalRecord == null
+                    ? VersionStorageRemovalRecord.State.NONE : removalRecord.read();
+            removalFollowed = recorded == VersionStorageRemovalRecord.State.COMPLETED;
 
             this.systemId = systemId;
             createRootsIfMissing();
@@ -236,8 +246,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             versProvider = new VersionItemStateProvider(historiesId, activitiesId, sharedStateMgr);
 
             // at the end, so a failed construction leaves the state as it was
-            LegacyVersioning.configure(this, removalRecord != null
-                    && removalRecord.read() != VersionStorageRemovalRecord.State.NONE);
+            LegacyVersioning.configure(this, recorded != VersionStorageRemovalRecord.State.NONE);
         } catch (ItemStateException e) {
             throw new RepositoryException(e);
         }
@@ -332,8 +341,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * counts as removed, and a new call ends the removal.
      * <p>
      * The removal writes no cluster journal record, fires no observation event and updates no
-     * search index. It empties the caches of the version storage on this cluster node only. A
-     * session opened before the removal keeps the item states it cached until it logs out.
+     * search index. It empties the caches of the version storage on this cluster node only, and
+     * {@link #followRemoval()} empties them on each other one. A session opened before the removal
+     * keeps the item states it cached until it logs out.
      *
      * @throws UnsupportedRepositoryOperationException if the writes of the JCR versioning are on
      * @throws RepositoryException if the configuration does not allow the removal, or if it fails
@@ -387,9 +397,74 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             }
             LegacyVersioning.markRemoved();
             removalRecord.write(VersionStorageRemovalRecord.State.COMPLETED);
+            removalFollowed = true;
         } finally {
             lock.release();
         }
+    }
+
+    /**
+     * Follows a removal of the version storage that another cluster node ran. The cluster node calls
+     * this method after each periodic sync, because the removal writes no cluster journal record.
+     * <p>
+     * Once the record says that the removal ended, the method empties the caches of the version
+     * storage, and the version storage counts as removed. A failure leaves the work to the next call.
+     * When this version manager started during a removal that then changed nothing, the record is
+     * gone, and the version storage no longer counts as removed. While a removal runs, the method
+     * changes nothing.
+     * <p>
+     * The method reads the record until the removal ended, and reads nothing after that.
+     *
+     * @throws RepositoryException if the record cannot be read, or if the caches cannot be emptied
+     */
+    public void followRemoval() throws RepositoryException {
+        if (removalRecord == null || removalFollowed || !LegacyVersioning.isOwner(this)) {
+            return;
+        }
+        VersionStorageRemovalRecord.State recorded = removalRecord.read();
+        boolean ended = recorded == VersionStorageRemovalRecord.State.COMPLETED;
+        boolean cancelled = recorded == VersionStorageRemovalRecord.State.NONE && LegacyVersioning.isRemoved();
+        if (!ended && !cancelled) {
+            return;
+        }
+        VersioningLock.WriteLock lock = acquireWriteLock();
+        try {
+            // a removal of this JVM can run between the first read and the lock
+            if (removalFollowed) {
+                return;
+            }
+            if (ended) {
+                evictRemovedVersions();
+                LegacyVersioning.follow(this, true);
+                removalFollowed = true;
+                log.info("Another cluster node removed every version of the version storage");
+            } else if (removalRecord.read() == VersionStorageRemovalRecord.State.NONE) {
+                LegacyVersioning.follow(this, false);
+                log.info("The removal of the version storage changed nothing, so the versions are readable again");
+            }
+        } finally {
+            lock.release();
+        }
+    }
+
+    /**
+     * Empties every cache of the version storage under the write lock of the versioning, which the
+     * caller holds.
+     */
+    private void evictRemovedVersions() throws RepositoryException {
+        try {
+            sharedStateMgr.changeVersionStorage(new SharedItemStateManager.Change() {
+                public void run() {
+                    // only this class of persistence manager supports a removal
+                    if (pMgr instanceof BundleDbPersistenceManager) {
+                        ((BundleDbPersistenceManager) pMgr).evictAllBundles();
+                    }
+                }
+            });
+        } catch (ItemStateException e) {
+            throw new RepositoryException("Unable to empty the caches of the version storage", e);
+        }
+        reloadAfterChange();
     }
 
     /**

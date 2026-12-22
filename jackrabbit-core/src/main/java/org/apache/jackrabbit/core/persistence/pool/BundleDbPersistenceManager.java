@@ -780,6 +780,15 @@ public class BundleDbPersistenceManager
     }
 
     /**
+     * Evicts every bundle from the bundle cache of this persistence manager. Another cluster node
+     * that emptied the tables does not reach that cache.
+     */
+    @Override
+    public synchronized void evictAllBundles() {
+        super.evictAllBundles();
+    }
+
+    /**
      * Empties one table of {@link #removeAllContent()}. A TRUNCATE takes a short time whatever the
      * size of the table. A DELETE would block this persistence manager until it ends.
      *
