@@ -3,6 +3,7 @@ package org.apache.jackrabbit.core.version;
 import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
 import javax.jcr.Node;
 import javax.jcr.RepositoryException;
@@ -18,6 +19,7 @@ import org.apache.jackrabbit.core.RepositoryContext;
 import org.apache.jackrabbit.core.config.RepositoryConfig;
 import org.apache.jackrabbit.core.fs.FileSystemResource;
 import org.apache.jackrabbit.core.id.NodeId;
+import org.apache.jackrabbit.core.state.LocalItemStateManager;
 
 /**
  * Tests that a cluster node follows a removal of the version storage that another cluster node ran.
@@ -76,7 +78,8 @@ public class VersionStorageRemovalFollowTest extends TestCase {
             remover = stop(remover);
         } finally {
             System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
-            FailingEvictionPersistenceManager.failNextEviction(false);
+            ControlledPersistenceManager.failNextEviction(false);
+            ControlledPersistenceManager.beforeNextExists(null);
             FailingSyncJournal.failSyncs(false);
             FileUtils.deleteDirectory(HOME);
             super.tearDown();
@@ -185,7 +188,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         InternalVersionManagerImpl manager = remover.getInternalVersionManager();
         manager.removeAllVersions();
         // the next eviction and the next read of the record would show
-        FailingEvictionPersistenceManager.failNextEviction(true);
+        ControlledPersistenceManager.failNextEviction(true);
         manager.followRemoval();
         record().delete();
         manager.followRemoval();
@@ -195,7 +198,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
     public void testNodeThatStartedAfterTheRemovalReadsTheRecordNoMore() throws Exception {
         remover.getInternalVersionManager().removeAllVersions();
         follower = start("follower");
-        FailingEvictionPersistenceManager.failNextEviction(true);
+        ControlledPersistenceManager.failNextEviction(true);
         follower.getInternalVersionManager().followRemoval();
         record().delete();
         follower.getInternalVersionManager().followRemoval();
@@ -207,7 +210,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         InternalVersionManagerImpl manager = follower.getInternalVersionManager();
         readHistoryIntoTheCaches();
         removeOnTheOtherNode();
-        FailingEvictionPersistenceManager.failNextEviction(true);
+        ControlledPersistenceManager.failNextEviction(true);
 
         try {
             manager.followRemoval();
@@ -219,6 +222,81 @@ public class VersionStorageRemovalFollowTest extends TestCase {
 
         manager.followRemoval();
         assertTrue(LegacyVersioning.isRemoved());
+        assertHistoryCached(false);
+    }
+
+    public void testRemovalDuringTheStartCountsAtTheEndOfTheStart() throws Exception {
+        ControlledPersistenceManager.beforeNextExists(new Runnable() {
+            public void run() {
+                try {
+                    remover.getInternalVersionManager().removeAllVersions();
+                } catch (RepositoryException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        follower = start("follower");
+        assertTrue(LegacyVersioning.isRemoved());
+
+        // the start read the record before the end of the removal, so the node still has to follow it
+        ControlledPersistenceManager.failNextEviction(true);
+        try {
+            follower.getInternalVersionManager().followRemoval();
+            fail("the node empties its caches");
+        } catch (IllegalStateException expected) {
+            // the test refuses the eviction
+        }
+    }
+
+    public void testRemovalOfThisNodeEndsTheWorkOfAFollowThatWaits() throws Exception {
+        follower = start("follower");
+        InternalVersionManagerImpl manager = follower.getInternalVersionManager();
+        removeOnTheOtherNode();
+        FollowThread follow = new FollowThread(manager);
+        VersioningLock.WriteLock lock = manager.acquireWriteLock();
+        try {
+            follow.startAndWaitFor(VersioningLock.class, Thread.State.WAITING);
+            manager.removeAllVersions();
+            // a second eviction would show
+            ControlledPersistenceManager.failNextEviction(true);
+        } finally {
+            lock.release();
+        }
+        follow.finish();
+    }
+
+    public void testRemovalThatStartsAgainKeepsTheVersionsRemoved() throws Exception {
+        writeRecord("STARTED");
+        follower = start("follower");
+        InternalVersionManagerImpl manager = follower.getInternalVersionManager();
+        record().delete();
+        FollowThread follow = new FollowThread(manager);
+        VersioningLock.WriteLock lock = manager.acquireWriteLock();
+        try {
+            follow.startAndWaitFor(VersioningLock.class, Thread.State.WAITING);
+            writeRecord("STARTED");
+        } finally {
+            lock.release();
+        }
+        follow.finish();
+        assertTrue(LegacyVersioning.isRemoved());
+    }
+
+    /**
+     * A reader keeps the monitor of the local item state manager from its read of the shared state
+     * to its write into the local cache, so an eviction in between would leave that state behind.
+     */
+    public void testEvictionWaitsForAReaderOfTheLocalCache() throws Exception {
+        follower = start("follower");
+        InternalVersionManagerImpl manager = follower.getInternalVersionManager();
+        readHistoryIntoTheCaches();
+        removeOnTheOtherNode();
+        FollowThread follow = new FollowThread(manager);
+        synchronized (manager.stateMgr) {
+            follow.startAndWaitFor(LocalItemStateManager.class, Thread.State.BLOCKED);
+            assertNotNull("the eviction ran beside the reader", manager.stateMgr.getItemState(historyId));
+        }
+        follow.finish();
         assertHistoryCached(false);
     }
 
@@ -249,6 +327,57 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         }
         assertTrue("no periodic sync failed", FailingSyncJournal.getFailures() > 0);
         assertHistoryCached(false);
+    }
+
+    /**
+     * Calls the method under test on another thread, as the cluster node does.
+     */
+    private static final class FollowThread extends Thread {
+
+        private final InternalVersionManagerImpl manager;
+
+        private volatile Throwable failure;
+
+        private FollowThread(InternalVersionManagerImpl manager) {
+            this.manager = manager;
+        }
+
+        @Override
+        public void run() {
+            try {
+                manager.followRemoval();
+            } catch (Throwable e) {
+                failure = e;
+            }
+        }
+
+        /** Returns once the thread waits in the given class. */
+        private void startAndWaitFor(Class<?> type, State state) throws InterruptedException {
+            start();
+            long end = System.currentTimeMillis() + 30000;
+            while (System.currentTimeMillis() < end) {
+                if (getState() == state && isIn(type)) {
+                    return;
+                }
+                Thread.sleep(5);
+            }
+            fail("the thread does not wait in " + type.getName() + ": " + Arrays.toString(getStackTrace()));
+        }
+
+        private boolean isIn(Class<?> type) {
+            for (StackTraceElement frame : getStackTrace()) {
+                if (frame.getClassName().startsWith(type.getName())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void finish() throws InterruptedException {
+            join(30000);
+            assertFalse("the thread still runs", isAlive());
+            assertNull("the thread failed: " + failure, failure);
+        }
     }
 
     /**
@@ -313,7 +442,7 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         xml = replace(xml, "<Cluster>", "<Cluster id=\"" + name + "\" syncDelay=\"" + syncDelay + "\">");
         xml = replace(xml, VERSION_PERSISTENCE_MANAGER, VERSION_PERSISTENCE_MANAGER.replace(
                 "org.apache.jackrabbit.core.persistence.pool.H2PersistenceManager",
-                FailingEvictionPersistenceManager.class.getName()));
+                ControlledPersistenceManager.class.getName()));
         xml = replace(xml, "org.apache.jackrabbit.core.journal.DatabaseJournal", FailingSyncJournal.class.getName());
         FileUtils.writeStringToFile(new File(new File(HOME, name), "repository.xml"), xml, StandardCharsets.UTF_8);
     }

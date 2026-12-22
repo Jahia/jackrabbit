@@ -227,9 +227,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     ? null : new VersionStorageRemovalRecord(repositoryContext.getFileSystem());
             // before the first read of the version storage, so a removal that ends after this line
             // leaves removalFollowed to false
-            VersionStorageRemovalRecord.State recorded = removalRecord == null
-                    ? VersionStorageRemovalRecord.State.NONE : removalRecord.read();
-            removalFollowed = recorded == VersionStorageRemovalRecord.State.COMPLETED;
+            removalFollowed = readRemovalRecord() == VersionStorageRemovalRecord.State.COMPLETED;
 
             this.systemId = systemId;
             createRootsIfMissing();
@@ -245,11 +243,16 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
             // create the virtual item state provider
             versProvider = new VersionItemStateProvider(historiesId, activitiesId, sharedStateMgr);
 
-            // at the end, so a failed construction leaves the state as it was
-            LegacyVersioning.configure(this, recorded != VersionStorageRemovalRecord.State.NONE);
+            // at the end, so a failed construction leaves the state as it was, and a removal that
+            // started during the construction counts
+            LegacyVersioning.configure(this, readRemovalRecord() != VersionStorageRemovalRecord.State.NONE);
         } catch (ItemStateException e) {
             throw new RepositoryException(e);
         }
+    }
+
+    private VersionStorageRemovalRecord.State readRemovalRecord() throws RepositoryException {
+        return removalRecord == null ? VersionStorageRemovalRecord.State.NONE : removalRecord.read();
     }
 
     /**
@@ -314,7 +317,7 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * @throws RepositoryException if the record cannot be read
      */
     public boolean isRemovalUnfinished() throws RepositoryException {
-        return removalRecord != null && removalRecord.read() == VersionStorageRemovalRecord.State.STARTED;
+        return readRemovalRecord() == VersionStorageRemovalRecord.State.STARTED;
     }
 
     /**
@@ -413,7 +416,12 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * gone, and the version storage no longer counts as removed. While a removal runs, the method
      * changes nothing.
      * <p>
-     * The method reads the record until the removal ended, and reads nothing after that.
+     * The writes of the JCR versioning must be off on each cluster node before the removal, as
+     * {@link #removeAllVersions()} requires on its own node. A write that runs beside this method can
+     * otherwise store a version in the empty storage.
+     * <p>
+     * The method reads the record until the removal ended, and reads nothing after that. A stopped
+     * cluster node follows nothing until its next start.
      *
      * @throws RepositoryException if the record cannot be read, or if the caches cannot be emptied
      */

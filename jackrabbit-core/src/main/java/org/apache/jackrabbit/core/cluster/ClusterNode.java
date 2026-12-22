@@ -332,6 +332,9 @@ public class ClusterNode implements Runnable,
                 ((InternalVersionManagerImpl) versionUpdateListener).followRemoval();
             } catch (Exception e) {
                 log.error("Unable to follow the removal of the version storage: " + e.getMessage(), e);
+            } catch (Error e) {
+                log.error("Unexpected error while following the removal of the version storage: " + e.getMessage(), e);
+                throw e;
             }
         }
     }
