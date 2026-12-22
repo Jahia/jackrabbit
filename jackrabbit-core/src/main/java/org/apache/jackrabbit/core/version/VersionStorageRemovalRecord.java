@@ -67,7 +67,16 @@ final class VersionStorageRemovalRecord {
             if (!resource.exists()) {
                 return State.NONE;
             }
-            InputStream in = resource.getInputStream();
+            InputStream in;
+            try {
+                in = resource.getInputStream();
+            } catch (FileSystemException e) {
+                // another cluster node can remove the record after the check
+                if (!resource.exists()) {
+                    return State.NONE;
+                }
+                throw e;
+            }
             try {
                 String value = IOUtils.toString(in, StandardCharsets.US_ASCII).trim();
                 if (value.isEmpty()) {

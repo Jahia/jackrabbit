@@ -142,7 +142,8 @@ public class VersionItemStateManager extends SharedItemStateManager {
 
     /**
      * Runs a change of the version storage under the write lock of this manager, then evicts every
-     * item state from its cache. Only the version manager calls it, to remove the version storage.
+     * item state from its cache. Only the version manager calls it, to remove the version storage or to
+     * follow a removal that another cluster node ran.
      *
      * @param change the change of the persistence manager
      * @throws ItemStateException if the lock cannot be acquired, or if the change fails

@@ -32,12 +32,14 @@ import org.slf4j.LoggerFactory;
  * Once the removal of the version storage starts, the repository records it in its file system.
  * The version storage counts as removed when
  * {@link InternalVersionManagerImpl#removeAllVersions()} ends or keeps a record that it wrote, and
- * at each startup with that record. A read of a version history or of a base version then throws
+ * at each startup with that record. {@link InternalVersionManagerImpl#followRemoval()} applies the
+ * record of a removal that another cluster node ran, without a restart. A read of a version history or of a base version then throws
  * {@link javax.jcr.UnsupportedRepositoryOperationException}, and a save removes the versioning
  * properties of each versionable node it writes, because their targets no longer exist.
  * <p>
  * The state is a set of static fields, because a JVM runs one Jahia repository. The version manager
- * of that repository sets them when it starts, and resets them when it closes.
+ * of that repository sets them when it starts and when a removal ends, and resets them when it
+ * closes.
  */
 public final class LegacyVersioning {
 

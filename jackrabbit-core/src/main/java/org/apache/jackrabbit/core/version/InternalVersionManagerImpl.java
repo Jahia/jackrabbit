@@ -413,8 +413,10 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
      * Once the record says that the removal ended, the method empties the caches of the version
      * storage, and the version storage counts as removed. A failure leaves the work to the next call.
      * When this version manager started during a removal that then changed nothing, the record is
-     * gone, and the version storage no longer counts as removed. While a removal runs, the method
-     * changes nothing.
+     * gone, and the version storage no longer counts as removed. Until that call, a save removes the
+     * versioning properties of the nodes it writes. While a removal runs, the method changes nothing.
+     * A removal that fails after its first change leaves the record as it is, so the method also
+     * changes nothing until a later removal ends.
      * <p>
      * The writes of the JCR versioning must be off on each cluster node before the removal, as
      * {@link #removeAllVersions()} requires on its own node. A write that runs beside this method can

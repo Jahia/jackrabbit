@@ -317,16 +317,34 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         follower = start("follower");
         readHistoryIntoTheCaches();
         FailingSyncJournal.failSyncs(true);
+        long end = System.currentTimeMillis() + 30000;
+        while (FailingSyncJournal.getFailures() == 0 && System.currentTimeMillis() < end) {
+            Thread.sleep(5);
+        }
+        assertTrue("no periodic sync failed", FailingSyncJournal.getFailures() > 0);
 
         remover.getInternalVersionManager().removeAllVersions();
 
-        long end = System.currentTimeMillis() + 30000;
         while (follower.getInternalVersionManager().getSharedStateMgr().hasItemState(historyId)
                 && System.currentTimeMillis() < end) {
             Thread.sleep(50);
         }
-        assertTrue("no periodic sync failed", FailingSyncJournal.getFailures() > 0);
         assertHistoryCached(false);
+    }
+
+    /** Only the record says that a removal ended, so the periodic loop alone changes the state. */
+    public void testPeriodicLoopFollowsTheRemovalAfterAFailedEviction() throws Exception {
+        writeConfiguration("follower", "50");
+        follower = start("follower");
+        ControlledPersistenceManager.failNextEviction(true);
+
+        writeRecord("COMPLETED");
+
+        long end = System.currentTimeMillis() + 30000;
+        while (!LegacyVersioning.isRemoved() && System.currentTimeMillis() < end) {
+            Thread.sleep(50);
+        }
+        assertTrue("the loop did not follow the removal", LegacyVersioning.isRemoved());
     }
 
     /**
