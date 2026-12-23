@@ -35,7 +35,9 @@ import org.slf4j.LoggerFactory;
  * at each startup with that record. {@link InternalVersionManagerImpl#followRemoval()} applies the
  * record of a removal that another cluster node ran, without a restart. A read of a version history or of a base version then throws
  * {@link javax.jcr.UnsupportedRepositoryOperationException}, and a save removes the versioning
- * properties of each versionable node it writes, because their targets no longer exist.
+ * properties of each versionable node it writes, because their targets no longer exist. A new
+ * repository in a cluster, with the writes off, gets the record of an ended removal at its first
+ * start, because it has no version to remove.
  * <p>
  * The state is a set of static fields, because a JVM runs one Jahia repository. The version manager
  * of that repository sets them when it starts and when a removal ends, and resets them when it
@@ -100,6 +102,16 @@ public final class LegacyVersioning {
     }
 
     /**
+     * Returns true when {@link #WRITES_PROPERTY} turns the writes off. The start of a repository calls
+     * it before {@link #configure(Object, boolean)}, when {@link #isDisabled()} does not answer yet.
+     *
+     * @return true when the property says false
+     */
+    static boolean isTurnedOff() {
+        return "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
+    }
+
+    /**
      * Takes the state of the version storage that another cluster node recorded after the start of
      * this one. It never turns the writes on again, because a save that runs beside this call can
      * already have removed the versioning properties of its nodes. It changes nothing once the
@@ -125,7 +137,7 @@ public final class LegacyVersioning {
     }
 
     private static void apply(boolean storageRemoved, boolean keepWritesOff) {
-        boolean writesOff = keepWritesOff || "false".equalsIgnoreCase(System.getProperty(WRITES_PROPERTY));
+        boolean writesOff = keepWritesOff || isTurnedOff();
         if (storageRemoved && !writesOff) {
             // a write would create a version history that no read reaches
             log.warn("The version storage is removed, so the writes of the JCR versioning stay disabled, although "

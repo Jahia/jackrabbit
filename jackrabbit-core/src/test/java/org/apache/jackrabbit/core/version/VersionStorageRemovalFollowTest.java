@@ -19,6 +19,7 @@ import org.apache.jackrabbit.core.RepositoryContext;
 import org.apache.jackrabbit.core.config.RepositoryConfig;
 import org.apache.jackrabbit.core.fs.FileSystemResource;
 import org.apache.jackrabbit.core.id.NodeId;
+import org.apache.jackrabbit.core.persistence.pool.BundleDbPersistenceManager;
 import org.apache.jackrabbit.core.state.LocalItemStateManager;
 
 /**
@@ -350,6 +351,106 @@ public class VersionStorageRemovalFollowTest extends TestCase {
         }
         assertTrue("the loop did not follow the removal", LegacyVersioning.isRemoved());
         assertFalse("no eviction failed", ControlledPersistenceManager.isFailurePending());
+    }
+
+    public void testNewClusterHasNoRemovalToFollow() throws Exception {
+        startNewCluster();
+        assertEquals(VersionStorageRemovalRecord.State.COMPLETED, readRecord());
+        assertTrue(LegacyVersioning.isRemoved());
+        // a node that still follows a removal would empty its caches, and fail
+        ControlledPersistenceManager.failNextEviction(true);
+        remover.getInternalVersionManager().followRemoval();
+
+        follower = start("follower");
+        assertTrue(LegacyVersioning.isRemoved());
+        follower.getInternalVersionManager().followRemoval();
+        assertTrue(ControlledPersistenceManager.isFailurePending());
+    }
+
+    public void testNewClusterSavesAVersionableNodeWithNoVersion() throws Exception {
+        startNewCluster();
+        Session session = login(remover);
+        try {
+            Node node = session.getRootNode().addNode("a", "nt:unstructured");
+            node.addMixin("mix:versionable");
+            session.save();
+            node.setProperty("p", "v");
+            session.save();
+            assertFalse(node.hasProperty("jcr:versionHistory"));
+        } finally {
+            session.logout();
+        }
+        follower = start("follower");
+        assertNoVersionInANewSession();
+    }
+
+    /** The answer of the version API is the same as with a record: a new node has no history. */
+    public void testNewRepositoryWithNoClusterGetsNoRecord() throws Exception {
+        remover = stop(remover);
+        FileUtils.deleteDirectory(HOME);
+        writeConfiguration("remover", NO_PERIODIC_SYNC);
+        File configuration = new File(new File(HOME, "remover"), "repository.xml");
+        String xml = FileUtils.readFileToString(configuration, StandardCharsets.UTF_8);
+        xml = xml.substring(0, xml.indexOf("<Cluster ")) + "</Repository>";
+        FileUtils.writeStringToFile(configuration, xml, StandardCharsets.UTF_8);
+        remover = start("remover");
+
+        assertEquals(VersionStorageRemovalRecord.State.NONE, readRecord());
+        assertFalse(LegacyVersioning.isRemoved());
+        Session session = login(remover);
+        try {
+            session.getRootNode().addNode("a", "nt:unstructured").addMixin("mix:versionable");
+            session.save();
+            session.getWorkspace().getVersionManager().getVersionHistory("/a");
+            fail("the node has no version history");
+        } catch (UnsupportedRepositoryOperationException expected) {
+            // no version was written
+        } finally {
+            session.logout();
+        }
+    }
+
+    public void testNewClusterWithTheWritesOnGetsNoRecord() throws Exception {
+        System.clearProperty(LegacyVersioning.WRITES_PROPERTY);
+        startNewCluster();
+        assertEquals(VersionStorageRemovalRecord.State.NONE, readRecord());
+        assertFalse(LegacyVersioning.isRemoved());
+    }
+
+    public void testRepositoryThatLostItsRootIdentifierKeepsItsVersions() throws Exception {
+        new FileSystemResource(remover.getFileSystem(), "/meta/rootUUID").delete();
+        follower = start("follower");
+        assertEquals(VersionStorageRemovalRecord.State.NONE, readRecord());
+        readHistoryIntoTheCaches();
+    }
+
+    /** The removal empties the tables, so the version storage has no root for a while. */
+    public void testStartDuringTheRemovalKeepsItsRecord() throws Exception {
+        ControlledPersistenceManager.beforeNextExists(new Runnable() {
+            public void run() {
+                try {
+                    writeRecord("STARTED");
+                    ((BundleDbPersistenceManager) remover.getInternalVersionManager().getPersistenceManager())
+                            .removeAllContent();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        follower = start("follower");
+        assertEquals(VersionStorageRemovalRecord.State.STARTED, readRecord());
+    }
+
+    private void startNewCluster() throws Exception {
+        remover = stop(remover);
+        FileUtils.deleteDirectory(HOME);
+        writeConfiguration("remover", NO_PERIODIC_SYNC);
+        writeConfiguration("follower", NO_PERIODIC_SYNC);
+        remover = start("remover");
+    }
+
+    private VersionStorageRemovalRecord.State readRecord() throws RepositoryException {
+        return new VersionStorageRemovalRecord(remover.getFileSystem()).read();
     }
 
     /**

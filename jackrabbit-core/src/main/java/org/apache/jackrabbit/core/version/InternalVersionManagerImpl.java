@@ -227,7 +227,9 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
                     ? null : new VersionStorageRemovalRecord(repositoryContext.getFileSystem());
             // before the first read of the version storage, so a removal that ends after this line
             // leaves removalFollowed to false
-            removalFollowed = readRemovalRecord() == VersionStorageRemovalRecord.State.COMPLETED;
+            VersionStorageRemovalRecord.State recorded = readRemovalRecord();
+            removalFollowed = recorded == VersionStorageRemovalRecord.State.COMPLETED
+                    || recorded == VersionStorageRemovalRecord.State.NONE && recordNewRepository();
 
             this.systemId = systemId;
             createRootsIfMissing();
@@ -249,6 +251,24 @@ public class InternalVersionManagerImpl extends InternalVersionManagerBase
         } catch (ItemStateException e) {
             throw new RepositoryException(e);
         }
+    }
+
+    /**
+     * Records the removal as ended when this start creates the repository in a cluster, with the
+     * writes of the JCR versioning off. No version exists and none can come, so no cluster node has a
+     * removal to follow. A repository with no cluster follows nothing, so it gets no record.
+     *
+     * @return true when the method wrote the record
+     */
+    private boolean recordNewRepository() throws RepositoryException, ItemStateException {
+        if (repositoryContext == null || !repositoryContext.isNewRepository()
+                || repositoryContext.getClusterNode() == null || !LegacyVersioning.isTurnedOff()
+                || pMgr.exists(historiesId)) {
+            return false;
+        }
+        removalRecord.write(VersionStorageRemovalRecord.State.COMPLETED);
+        log.info("The repository is new and writes no version, so its version storage counts as removed");
+        return true;
     }
 
     private VersionStorageRemovalRecord.State readRemovalRecord() throws RepositoryException {

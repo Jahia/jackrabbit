@@ -37,7 +37,8 @@ final class VersionStorageRemovalRecord {
          */
         STARTED,
         /**
-         * A removal emptied the version storage.
+         * A removal emptied the version storage, or a cluster node created the repository with the
+         * writes of the JCR versioning off.
          */
         COMPLETED
     }
