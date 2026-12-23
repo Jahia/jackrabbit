@@ -78,6 +78,11 @@ public class RepositoryContext {
     private NodeId rootNodeId;
 
     /**
+     * True when the current start creates this repository.
+     */
+    private boolean newRepository;
+
+    /**
      * The repository file system.
      */
     private FileSystem fileSystem;
@@ -294,6 +299,23 @@ public class RepositoryContext {
     void setRootNodeId(NodeId rootNodeId) {
         assert rootNodeId != null;
         this.rootNodeId = rootNodeId;
+    }
+
+    /**
+     * Returns true when the current start creates this repository, because its file system had no
+     * root node identifier.
+     *
+     * @return true at the first start of the repository only
+     */
+    public boolean isNewRepository() {
+        return newRepository;
+    }
+
+    /**
+     * Records that the current start creates this repository.
+     */
+    void setNewRepository() {
+        newRepository = true;
     }
 
     /**

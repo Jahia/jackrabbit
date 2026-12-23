@@ -41,6 +41,7 @@ public class TestAll extends TestCase {
         suite.addTestSuite(VersionIteratorImplTest.class);
         suite.addTestSuite(ModifyNonVersionableCheckedOutTest.class);
         suite.addTestSuite(LegacyVersioningCallerTest.class);
+        suite.addTestSuite(VersionStorageRemovalRecordTest.class);
 
         suite.addTestSuite(RemoveVersionTest.class);
         suite.addTestSuite(RemoveOrphanVersionHistoryTest.class);

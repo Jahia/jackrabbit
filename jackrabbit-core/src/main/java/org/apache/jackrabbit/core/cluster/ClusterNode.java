@@ -318,6 +318,24 @@ public class ClusterNode implements Runnable,
                 log.error(msg, e);
                 throw e;
             }
+            followVersionStorageRemoval();
+        }
+    }
+
+    /**
+     * Follows a removal of the version storage that another cluster node ran. The removal writes no
+     * record in the journal, so a failed sync does not prevent this step.
+     */
+    private void followVersionStorageRemoval() {
+        if (versionUpdateListener instanceof InternalVersionManagerImpl) {
+            try {
+                ((InternalVersionManagerImpl) versionUpdateListener).followRemoval();
+            } catch (Exception e) {
+                log.error("Unable to follow the removal of the version storage: " + e.getMessage(), e);
+            } catch (Error e) {
+                log.error("Unexpected error while following the removal of the version storage: " + e.getMessage(), e);
+                throw e;
+            }
         }
     }
 

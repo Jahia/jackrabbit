@@ -37,7 +37,8 @@ final class VersionStorageRemovalRecord {
          */
         STARTED,
         /**
-         * A removal emptied the version storage.
+         * A removal emptied the version storage, or a cluster node created the repository with the
+         * writes of the JCR versioning off.
          */
         COMPLETED
     }
@@ -67,7 +68,16 @@ final class VersionStorageRemovalRecord {
             if (!resource.exists()) {
                 return State.NONE;
             }
-            InputStream in = resource.getInputStream();
+            InputStream in;
+            try {
+                in = resource.getInputStream();
+            } catch (FileSystemException e) {
+                // another cluster node can remove the record after the check
+                if (!resource.exists()) {
+                    return State.NONE;
+                }
+                throw e;
+            }
             try {
                 String value = IOUtils.toString(in, StandardCharsets.US_ASCII).trim();
                 if (value.isEmpty()) {

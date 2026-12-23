@@ -417,9 +417,10 @@ public class LocalItemStateManager
     /**
      * Evicts every item state from the cache of this manager. Only the version manager calls it,
      * after the removal of the version storage. The modification counters of the shared item
-     * states still detect a stale state at the next save.
+     * states still detect a stale state at the next save. The method waits for a reader that loads a
+     * state in {@link #getItemState(ItemId)}, so that reader caches no removed state after it.
      */
-    public void evictAllItemStates() {
+    public synchronized void evictAllItemStates() {
         cache.evictAll();
     }
 

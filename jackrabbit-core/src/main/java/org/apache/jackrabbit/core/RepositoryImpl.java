@@ -593,6 +593,7 @@ public class RepositoryImpl extends AbstractRepository
                 OutputStream out = uuidFile.getOutputStream();
                 try {
                     out.write(ROOT_NODE_ID.toString().getBytes(StandardCharsets.US_ASCII));
+                    context.setNewRepository();
                     return ROOT_NODE_ID;
                 } finally {
                     IOUtils.closeQuietly(out);
