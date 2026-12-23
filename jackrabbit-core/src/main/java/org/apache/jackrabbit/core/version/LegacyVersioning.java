@@ -50,7 +50,9 @@ public final class LegacyVersioning {
     /**
      * The system property that turns the writes of the JCR versioning off, with the value
      * <code>false</code>. Any other value, or no value, keeps them on, until a removal of the version
-     * storage. Once the repository recorded that removal, the writes stay off.
+     * storage. Once the repository recorded that removal, the writes stay off. They also stay off for
+     * a repository that a cluster node created with the value <code>false</code>, because its first
+     * start records an ended removal.
      */
     public static final String WRITES_PROPERTY = "org.apache.jackrabbit.version.writes";
 
